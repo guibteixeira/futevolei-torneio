@@ -40,4 +40,22 @@ for(const c of cases){
  play(C,()=>[18,10]); // primeiro time de cada partida vence
  const r=A.crossRank(C);const js=new Set(r.filter(x=>x.pos<=3).map(x=>x.j));
  assert.strictEqual([...js].join(),'2','jogos equivalentes: todos 1o-3o com 2 jogos');console.log('equivalencia ok');}
+
+// desempate: vitórias › saldo › confronto direto › pontos pró
+{const A2=require('../src/core.js');const S=A2.newState();const C=S.cats[0];
+ for(let i=1;i<=4;i++)C.teams.push({id:'t'+i,name:'D'+i});C.nextId=5;
+ C.groups=[{name:'A',teams:['t1','t2','t3','t4']}];
+ const set=(x,y,px,py)=>{const m=A2.groupMatches(C).find(m=>(m.a===x&&m.b===y)||(m.a===y&&m.b===x));C.results[m.id]=m.a===x?{a:px,b:py}:{a:py,b:px};};
+ set('t1','t2',18,16);set('t1','t3',10,18);set('t1','t4',18,0);set('t2','t3',18,10);set('t2','t4',18,12);set('t3','t4',17,18);
+ const st=A2.standings(C,0);
+ require('assert').deepStrictEqual(st.slice(0,2).map(r=>r.id),['t1','t2']);
+ console.log('desempate confronto direto ok');}
+
+// bracketSlots calcula sem gravar e bate com createBracket (base da correção de placares com chave já gerada)
+{const A3=require('../src/core.js');const S=A3.newState();const C=S.cats[0];
+ for(let i=1;i<=8;i++)C.teams.push({id:'t'+i,name:'E'+i});C.nextId=9;A3.drawGroups(C);
+ A3.groupMatches(C).forEach((m,i)=>C.results[m.id]={a:18,b:i%7});
+ const bs=A3.bracketSlots(C);require('assert').strictEqual(C.bracket,null);
+ A3.createBracket(C);require('assert').deepStrictEqual({size:C.bracket.size,slots:C.bracket.slots,n:C.bracket.n},bs);
+ console.log('bracketSlots ok');}
 console.log('QUAL OK');

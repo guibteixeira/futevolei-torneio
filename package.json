@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "start": "npx --yes serve .",
-    "test": "node tests/schedule.test.js && node tests/qualification.test.js"
+    "test": "node tests/schedule.test.js && node tests/qualification.test.js && node tests/cloud.test.js && node tests/manual.test.js && node tests/import.test.js"
   },
   "license": "MIT"
 }

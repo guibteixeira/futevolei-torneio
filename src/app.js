@@ -1,14 +1,66 @@
-/* Interface: renderização, eventos e persistência (localStorage). Usa as funções de core.js. */
-const KEY='futevolei-torneio-v1';
+/* Interface: renderização, eventos e persistência. Usa core.js (lógica), import.js (planilhas) e sync.js (conta/nuvem).
+   Cada torneio fica numa chave própria do localStorage (futevolei-t-<id>); futevolei-idx guarda o índice (nome, data, dono). */
+const LEGACY='futevolei-torneio-v1',IDXK='futevolei-idx',TK=id=>'futevolei-t-'+id;
+const newId=()=>{const a=new Uint8Array(8);crypto.getRandomValues(a);return Array.from(a,x=>(x%36).toString(36)).join('')+Date.now().toString(36);};
+const lsGet=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+let storeWarned=false;
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v);return true;}catch(e){if(!storeWarned){storeWarned=true;setTimeout(()=>toast('Atenção: não foi possível salvar neste aparelho (armazenamento cheio ou bloqueado)'),0);}return false;}};
+const metaOf=s=>({id:s.id,name:s.cfg.name,at:s.at||0,owner:s.owner||'',cats:s.cats.length,teams:s.cats.reduce((a,c)=>a+c.teams.length,0)});
+/* cada usuário vê os torneios sem dono (deste aparelho) e os da própria conta */
+const visible=m=>!m.owner||m.owner===Sync.uid();
+const hhmm=()=>new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S=load();
-const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null};
-function load(){try{const raw=localStorage.getItem(KEY);if(raw)return migrate(JSON.parse(raw));}catch(e){}return newState();}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
-function commit(){save();render();}
+let idx=loadIdx();
+let S=loadCur();
+const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null,syncMsg:'',moving:null,cloud:null,cloudErr:false};
+function loadIdx(){
+  try{const o=JSON.parse(lsGet(IDXK)||'null');if(o&&Array.isArray(o.list))return o;}catch(e){}
+  const o={cur:'',list:[]};
+  try{const raw=lsGet(LEGACY);if(raw){const s=migrate(JSON.parse(raw));s.id=newId();lsSet(TK(s.id),JSON.stringify(s));o.list.push(metaOf(s));o.cur=s.id;}}catch(e){}   // aproveita o torneio da versão antiga
+  lsSet(IDXK,JSON.stringify(o));return o;
+}
+function readT(id){try{const raw=lsGet(TK(id));if(raw){const s=migrate(JSON.parse(raw));s.id=id;return s;}}catch(e){}return null;}
+function blankT(name){
+  const s=newState();s.id=newId();s.owner=Sync.uid();if(name)s.cfg.name=name;
+  lsSet(TK(s.id),JSON.stringify(s));idx.list.push(metaOf(s));idx.cur=s.id;lsSet(IDXK,JSON.stringify(idx));
+  return s;
+}
+function loadCur(){
+  const vis=idx.list.filter(visible),m=vis.find(x=>x.id===idx.cur)||vis[0];
+  return(m&&readT(m.id))||blankT('');
+}
+function ensureVisible(){if(visible(metaOf(S)))return;const m=idx.list.filter(visible)[0];S=(m&&readT(m.id))||blankT('');idx.cur=S.id;lsSet(IDXK,JSON.stringify(idx));}
+function save(){
+  S.at=Date.now();
+  lsSet(TK(S.id),JSON.stringify(S));
+  const m=metaOf(S),i=idx.list.findIndex(x=>x.id===S.id);
+  if(i>=0)idx.list[i]=m;else idx.list.push(m);
+  idx.cur=S.id;lsSet(IDXK,JSON.stringify(idx));
+  schedulePush(S);
+}
+/* ---------- nuvem: salva a cada alteração (e, se ativado, atualiza o link ao vivo dos atletas) ---------- */
+let pt=null;
+const cloudOn=s=>!!(s&&s.owner&&Sync.signedIn()&&s.owner===Sync.uid());
+function setSt(t){ui.syncMsg=t;document.querySelectorAll('.syncst').forEach(el=>{el.textContent=t;});renderSub();}
+function schedulePush(s){
+  if(!cloudOn(s))return;
+  clearTimeout(pt);setSt('Salvando na nuvem…');
+  pt=setTimeout(()=>pushNow(s),1200);
+}
+async function pushNow(s){
+  clearTimeout(pt);pt=null;
+  if(!cloudOn(s)||!idx.list.some(x=>x.id===s.id))return;
+  try{await Sync.save(s,{pub:!!(s.pub&&s.pub.on)});ui.cloudErr=false;setSt('Salvo na nuvem às '+hhmm());}
+  catch(e){ui.cloudErr=true;setSt('Não salvou na nuvem: '+e.message+' (nova tentativa na próxima alteração)');}
+}
+async function flushPush(){if(pt)await pushNow(S);}
+function liveUrl(){return new URL('ver.html?t='+encodeURIComponent(S.id),location.href).href;}
+/* dupla retirada: nas fases seguintes do mata-mata o W.O. é lançado automaticamente */
+function commit(){S.cats.forEach(C=>{if(C.bracket)autoWO(C,{group:false});});save();render();}
 function cur(){return S.cats.find(c=>c.id===S.cur)||S.cats[0];}
 function catOf(id){return S.cats.find(c=>c.id===id);}
+function isOut(C,id){const t=C.teams.find(x=>x.id===id);return !!(t&&t.out);}
 let tt;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2800);}
 let modalRes=null;
@@ -34,9 +86,10 @@ function vTeams(D,C){
   const n=C.teams.length;
   let h=`<section class="card"><h2>Adicionar dupla</h2><div class="two"><input id="p1" placeholder="Jogador 1" autocomplete="off"><input id="p2" placeholder="Jogador 2" autocomplete="off"></div><button class="btn block" data-act="addTeam">Adicionar</button></section>`;
   h+=`<details class="card"><summary>Adicionar várias de uma vez</summary><p class="hint">Uma dupla por linha, por exemplo: João / Pedro</p><textarea id="bulk" rows="5" placeholder="João / Pedro&#10;Ana / Bia"></textarea><button class="btn" data-act="bulk">Importar lista</button></details>`;
+  h+=`<details class="card"><summary>Importar de planilha (Excel ou CSV)</summary><p class="hint">Arquivo <b>.xlsx</b> ou <b>.csv</b>. Colunas aceitas: <b>Jogador 1</b> e <b>Jogador 2</b> (ou uma coluna <b>Dupla</b> com “João / Pedro”) e, se quiser, uma coluna <b>Categoria</b> — categorias novas são criadas e as existentes recebem as duplas. Sem a coluna Categoria, as duplas entram na categoria atual. Repetidas são ignoradas e você confere tudo antes de confirmar.</p><input id="xfile" type="file" accept=".xlsx,.csv,.txt,text/csv" data-change="file"><div class="row" style="margin-top:10px"><button class="btn ghost sm" data-act="tpl">Baixar modelo (CSV)</button></div></details>`;
   h+=`<section class="card"><h2>Duplas <span class="count">${n}</span></h2>`;
   if(!n)h+=`<div class="empty">Nenhuma dupla cadastrada nesta categoria.</div>`;
-  else h+=`<ol class="teams">`+C.teams.map((t,i)=>`<li><span class="num">${i+1}</span><span class="nm">${esc(t.name)}</span><button class="ico" data-act="editTeam" data-id="${t.id}" aria-label="Editar">✎</button><button class="ico" data-act="delTeam" data-id="${t.id}" aria-label="Remover">✕</button></li>`).join('')+`</ol>`;
+  else h+=`<ol class="teams">`+C.teams.map((t,i)=>`<li class="${t.out?'out':''}"><span class="num">${i+1}</span><span class="nm">${esc(t.name)}${t.out?' <span class="tag">retirada</span>':''}</span>${C.groups?(t.out?`<button class="btn ghost sm" data-act="reinTeam" data-id="${t.id}">Reinscrever</button>`:`<button class="btn ghost sm" data-act="outTeam" data-id="${t.id}">Retirar</button>`):''}<button class="ico" data-act="editTeam" data-id="${t.id}" aria-label="Editar">✎</button><button class="ico" data-act="delTeam" data-id="${t.id}" aria-label="Remover">✕</button></li>`).join('')+`</ol>`+(C.groups?`<p class="hint">“Retirar” é para desistência ou lesão: os jogos que faltam viram W.O. para os adversários e o sorteio é mantido. “✕” remove a dupla e desfaz o sorteio.</p>`:'');
   h+=`</section>`;
   if(n>=2)h+=`<button class="btn block" data-tab="grupos">Próximo: sortear grupos →</button>`;
   return h;
@@ -55,35 +108,40 @@ function vGroups(D,C){
     if(mode!=='overall'&&Math.min(...sizes)<=C.qualify)prev+=` · atenção: há grupo em que todas as duplas se classificam`;
   }
   const hasRes=Object.keys(C.results).length>0;
-  const qv=qualView(C),qmap=new Map(qv.q.map(r=>[r.id,r.wild?'w':'q']));
+  const noKO=C.ko===false;
+  const qv=qualView(C),qmap=noKO?new Map():new Map(qv.q.map(r=>[r.id,r.wild?'w':'q']));
   const mchip=(v,l)=>`<button class="chip ${mode===v?'on':''}" data-act="qmode" data-v="${v}">${l}</button>`;
   const num=(l,k,v,lo,hi)=>`<label>${l}<input type="number" inputmode="numeric" min="${lo}" max="${hi}" value="${v}" data-change="cat" data-k="${k}"></label>`;
-  let h=`<section class="card"><h2>Configurar grupos</h2><p class="hint" style="margin-top:0">Como as duplas se classificam:</p><div class="chips" style="padding-bottom:6px;flex-wrap:wrap">${mchip('group','Por grupo')}${mchip('best','Por grupo + melhores')}${mchip('overall','Ranking geral')}</div><div class="two">${num('Duplas por grupo','groupSize',C.groupSize,2,12)}${mode==='overall'?num('Total de classificados','target',C.target,2,64):num(mode==='best'?'Diretos por grupo':'Classificam por grupo','qualify',C.qualify,1,8)}</div>${mode==='best'?`<div style="margin-top:8px">${num('Total de classificados (diretos + melhores)','target',C.target,2,64)}</div>`:''}<p class="hint">${esc(prev)}</p><button class="btn block" data-act="draw" ${n<2?'disabled':''}>${C.groups?'Sortear novamente':'Sortear grupos'}</button></section>`;
+  let h=noKO?`<section class="card"><h2>Configurar grupos</h2><div class="two">${num('Duplas por grupo','groupSize',C.groupSize,2,12)}</div><p class="hint">${esc(n<2?'Cadastre ao menos 2 duplas.':n+' duplas → '+sizes.length+' grupo'+(sizes.length>1?'s':'')+' ('+sizes.join(' / ')+' duplas) · categoria sem mata-mata')}</p><button class="btn block" data-act="draw" ${n<2?'disabled':''}>${C.groups?'Sortear novamente':'Sortear grupos'}</button></section>`:`<section class="card"><h2>Configurar grupos</h2><p class="hint" style="margin-top:0">Como as duplas se classificam:</p><div class="chips" style="padding-bottom:6px;flex-wrap:wrap">${mchip('group','Por grupo')}${mchip('best','Por grupo + melhores')}${mchip('overall','Ranking geral')}</div><div class="two">${num('Duplas por grupo','groupSize',C.groupSize,2,12)}${mode==='overall'?num('Total de classificados','target',C.target,2,64):num(mode==='best'?'Diretos por grupo':'Classificam por grupo','qualify',C.qualify,1,8)}</div>${mode==='best'?`<div style="margin-top:8px">${num('Total de classificados (diretos + melhores)','target',C.target,2,64)}</div>`:''}<p class="hint">${esc(prev)}</p><button class="btn block" data-act="draw" ${n<2?'disabled':''}>${C.groups?'Sortear novamente':'Sortear grupos'}</button></section>`;
   if(!C.groups)return h+empty('Os grupos aparecem aqui depois do sorteio.');
   h+=`<div class="row" style="margin:0 2px 10px"><button class="btn ghost sm" data-act="swapMode" ${hasRes?'disabled':''}>${ui.swap?'Concluir ajuste':'Trocar duplas de grupo'}</button><button class="btn ghost sm" data-act="autoCourts">Dividir grupos pelas quadras</button>${hasRes?'<span class="hint">Troca só antes de lançar resultados.</span>':''}${ui.swap?'<span class="hint">Toque em duas duplas para trocá-las.</span>':''}</div>`;
   h+=`<div class="ggrid">`+C.groups.map((g,gi)=>{
     const st=standings(C,gi),cl=courtList(S,C,'g',gi);
     return`<section class="card"><h2>Grupo ${esc(g.name)}</h2><table class="st"><thead><tr><th>#</th><th>Dupla</th><th>J</th><th>V</th><th>PP</th><th>PC</th><th>SP</th></tr></thead><tbody>`+
-      st.map(r=>`<tr class="${qmap.get(r.id)||''}"><td>${r.pos}</td><td>${ui.swap?`<button class="pick ${ui.sel===r.id?'sel':''}" data-act="pick" data-id="${r.id}">${esc(r.name)}</button>`:esc(r.name)}</td><td>${r.j}</td><td>${r.v}</td><td>${r.pp}</td><td>${r.pc}</td><td>${r.sp>0?'+':''}${r.sp}</td></tr>`).join('')+
+      st.map(r=>`<tr class="${qmap.get(r.id)||''}"><td>${r.pos}</td><td>${ui.swap?`<button class="pick ${ui.sel===r.id?'sel':''}" data-act="pick" data-id="${r.id}">${esc(r.name)}</button>`:esc(r.name)+(isOut(C,r.id)?' <span class="tag">retirada</span>':'')}</td><td>${r.j}</td><td>${r.v}</td><td>${r.pp}</td><td>${r.pc}</td><td>${r.sp>0?'+':''}${r.sp}</td></tr>`).join('')+
       `</tbody></table><div class="courts">Quadras: ${courtChips(cl,'gcourt','data-g="'+gi+'"')}</div></section>`;
   }).join('')+`</div>`;
-  if(mode!=='group'&&qv.list.length){
+  if(!noKO&&mode!=='group'&&qv.list.length){
     h+=`<section class="card" style="margin-top:12px"><h2>${mode==='best'?'Melhores '+(C.qualify+1)+'º colocados':'Ranking geral'} <span class="count">${qv.cut} ${mode==='best'?'passam':'passam de '+qv.list.length}</span></h2><table class="st"><thead><tr><th>#</th><th>Dupla</th><th>Gr</th><th>Pos</th><th>J</th><th>V</th><th>SP</th></tr></thead><tbody>`+
       qv.list.map((r,i)=>`<tr class="${i<qv.cut?(mode==='best'?'w':'q'):''}"><td>${i+1}</td><td>${esc(r.name)}</td><td>${esc(C.groups[r.group].name)}</td><td>${r.pos}º</td><td>${r.j}</td><td>${r.v}</td><td>${r.sp>0?'+':''}${r.sp}</td></tr>`).join('')+`</tbody></table><p class="hint">Comparação entre grupos por aproveitamento (vitórias ÷ jogos), depois saldo e pontos pró por jogo. Com grupos de tamanhos diferentes, os confrontos contra as duplas das últimas colocações dos grupos maiores são desconsiderados nesta tabela, para todos jogarem o mesmo número de jogos.</p></section>`;
   }
-  h+=`<p class="legend">J jogos · V vitórias · PP pontos pró · PC pontos contra · SP saldo. Desempate no grupo: vitórias › saldo › pontos pró › confronto direto. Destaque forte = classificado direto${mode!=='group'?'; destaque claro = classificado pelo ranking (provisório até o fim dos grupos)':''}. Em "Quadras", marque onde cada grupo joga.</p>`;
+  h+=`<p class="legend">J jogos · V vitórias · PP pontos pró · PC pontos contra · SP saldo. Desempate no grupo: vitórias › saldo › confronto direto › pontos pró. Destaque forte = classificado direto${mode!=='group'?'; destaque claro = classificado pelo ranking (provisório até o fim dos grupos)':''}. Em "Quadras", marque onde cada grupo joga.</p>`;
   return h;
 }
 function matchCard(m,D,opts){
   opts=opts||{};
-  const C=catOf(m.cat),locked=m.phase==='group'&&!!C.bracket;
-  const dis=(!m.known||locked)?'disabled':'';
+  const C=catOf(m.cat);
+  const dis=!m.known?'disabled':'';
   const r=m.result,at=D.sched.by[m.gid];
-  const row=(side,id,name)=>`<div class="mrow ${m.winner&&m.winner===id?'w':''}"><span class="nm ${id?'':'tbd'}">${esc(name)}</span><input class="sc" type="number" inputmode="numeric" min="0" max="99" ${dis} data-side="${side}" value="${r?r[side]:''}" aria-label="Pontos de ${esc(name)}"></div>`;
+  const wob=side=>dis?'':`<button class="wo" data-act="wo" data-mid="${m.gid}" data-side="${side}" title="Vitória por W.O. (18×0)">W.O.</button>`;
+  const row=(side,id,name)=>`<div class="mrow ${m.winner&&m.winner===id?'w':''}"><span class="nm ${id?'':'tbd'}">${esc(name)}</span>${wob(side)}<input class="sc" type="number" inputmode="numeric" min="0" max="99" ${dis} data-side="${side}" value="${r?r[side]:''}" aria-label="Pontos de ${esc(name)}"></div>`;
   const multi=S.cats.length>1&&opts.cat;
-  const head=`<div class="mhead"><span>${multi?esc(m.catName)+' · ':''}${esc(m.tag)}</span><span>${opts.edit?'Quadra '+at.court:(at?fmt(at.start)+' · Quadra '+at.court:'')}</span></div>`;
-  const foot=opts.edit&&at?`<div class="mfoot"><input type="time" value="${fmt(at.start)}" data-change="mtime" data-gid="${m.gid}" aria-label="Horário"><button class="btn ghost sm" data-act="delay" data-gid="${m.gid}" data-start="${at.start}">+5 min</button>${S.overrides[m.gid]?`<button class="btn ghost sm" data-act="unover" data-gid="${m.gid}">↺ auto</button>`:''}${r&&!locked?`<button class="clr sp" data-act="clear" data-mid="${m.gid}">limpar</button>`:''}</div>`:(r&&!locked?`<button class="clr" data-act="clear" data-mid="${m.gid}">limpar placar</button>`:'');
-  return`<div class="match ${m.done?'done':''}" data-mid="${m.gid}">${head}${row('a',m.a,m.aName)}${row('b',m.b,m.bName)}${foot}</div>`;
+  const head=`<div class="mhead"><span>${multi?esc(m.catName)+' · ':''}${esc(m.tag)}${r&&r.wo?' · <b class="wotag">W.O.</b>':''}</span><span class="when">${opts.edit?'<i>Quadra '+at.court+'</i>':(at?'<b>'+fmt(at.start)+'</b><i>Quadra '+at.court+'</i>':'')}</span></div>`;
+  const pn=S.pins&&S.pins[m.gid];
+  const csel=at?`<select class="csel" data-change="mcourt" data-gid="${m.gid}" aria-label="Quadra">${Array.from({length:Math.max(1,S.cfg.courts|0)},(_,i)=>`<option value="${i+1}" ${at.court===i+1?'selected':''}>Quadra ${i+1}</option>`).join('')}</select>`:'';
+  const mv=ui.moving===m.gid?`<button class="btn sm" data-act="moveFrom" data-gid="${m.gid}">Cancelar troca</button>`:(ui.moving?`<button class="btn sm" data-act="moveTo" data-gid="${m.gid}">Trocar com este</button>`:`<button class="btn ghost sm" data-act="moveFrom" data-gid="${m.gid}" title="Trocar de lugar com outro jogo">Trocar</button>`);
+  const foot=opts.edit&&at?`<div class="mfoot"><input type="time" value="${fmt(at.start)}" data-change="mtime" data-gid="${m.gid}" aria-label="Horário">${csel}<button class="btn ghost sm" data-act="delay" data-gid="${m.gid}" data-start="${at.start}">+5 min</button>${mv}${(S.overrides[m.gid]||pn)?`<button class="btn ghost sm" data-act="unover" data-gid="${m.gid}">↺ auto</button>`:''}${r?`<button class="clr sp" data-act="clear" data-mid="${m.gid}">limpar</button>`:''}</div>`:(r?`<button class="clr" data-act="clear" data-mid="${m.gid}">limpar placar</button>`:'');
+  return`<div class="match ${m.done?'done':''} ${ui.moving===m.gid?'moving':''}" data-mid="${m.gid}">${head}${row('a',m.a,m.aName)}${row('b',m.b,m.bName)}${foot}</div>`;
 }
 function vGames(D){
   if(!S.cats.some(c=>c.groups))return empty('Sorteie os grupos de uma categoria para gerar a agenda.',`<br><button class="btn" data-tab="grupos">Ir para grupos</button>`);
@@ -93,6 +151,9 @@ function vGames(D){
   const all=D.sched.list,done=all.filter(x=>D.info[x.gid].done).length;
   const list=all.filter(x=>(!ui.fcat||x.cat===ui.fcat)&&(!ui.court||x.court===ui.court)&&(!ui.pending||!D.info[x.gid].done));
   let h=`<div class="sum"><span><b>${done}/${all.length}</b> jogos</span><span>Início <b>${fmt(D.sched.start)}</b></span><span>Término previsto <b>${fmt(D.sched.end)}</b></span></div>`;
+  const cf=conflicts(D);
+  if(cf.length)h+=`<div class="warn"><b>⚠ ${cf.length} conflito${cf.length>1?'s':''} na agenda</b><ul>${cf.slice(0,6).map(c=>`<li>${esc(c.msg)}</li>`).join('')}</ul>${cf.length>6?`<span class="hint">e mais ${cf.length-6}…</span>`:''}<span class="hint">Ajuste o horário, a quadra ou use “Trocar” nos jogos envolvidos.</span></div>`;
+  if(ui.moving&&D.info[ui.moving])h+=`<div class="warn info"><b>Trocar de lugar:</b> toque em “Trocar com este” no outro jogo. <button class="btn ghost sm" data-act="moveFrom" data-gid="${ui.moving}">Cancelar</button></div>`;
   if(S.cats.length>1)h+=`<div class="ranges">`+S.cats.filter(c=>D.sched.range[c.id]).map(c=>`<span><b>${esc(c.name)}</b> ${fmt(D.sched.range[c.id].start)}–${fmt(D.sched.range[c.id].end)}</span>`).join('')+`</div>`;
   if(S.cats.length>1)h+=`<div class="chips"><button class="chip ${!ui.fcat?'on':''}" data-act="fcat" data-id="">Todas as categorias</button>`+S.cats.map(c=>`<button class="chip ${ui.fcat===c.id?'on':''}" data-act="fcat" data-id="${c.id}">${esc(c.name)}</button>`).join('')+`</div>`;
   h+=`<div class="chips"><button class="chip ${ui.court===0?'on':''}" data-act="court" data-n="0">Todas as quadras</button>`+Array.from({length:nC},(_,i)=>`<button class="chip ${ui.court===i+1?'on':''}" data-act="court" data-n="${i+1}">Quadra ${i+1}</button>`).join('')+`</div>`;
@@ -108,10 +169,11 @@ function vGames(D){
       if(items.length)h+=`<section class="tg"><h3>Quadra ${c}</h3><div class="mgrid">${items.map(x=>`<div><div class="hint" style="margin:0 2px 4px"><b>${fmt(x.start)}</b></div>${card(x)}</div>`).join('')}</div></section>`;
     }
   }
-  h+=`<p class="legend">Ao mudar o horário de um jogo (ou usar +5 min), os jogos seguintes daquela quadra, da dupla e do mata-mata que depende dele se deslocam sozinhos. Não é possível antecipar além do que a quadra e as duplas permitem.</p>`;
+  h+=`<p class="legend"><b>Ordem manual:</b> mude o horário de um jogo (mais tarde ou mais cedo), a quadra, ou use “Trocar” para inverter dois jogos de lugar. Atrasos (e +5 min) deslocam sozinhos os jogos que dependem dele; um horário mais cedo fica fixo exatamente onde você pôs, e o aviso de conflitos mostra se algum atleta, quadra ou fase ficou em choque. “↺ auto” devolve o jogo ao cálculo automático. Para corrigir um placar digitado errado, basta alterar os números (ou usar “limpar”).</p>`;
   return h;
 }
 function vKO(D,C){
+  if(C.ko===false)return empty('Esta categoria não tem mata-mata (só fase de grupos). Para ativar, use “Editar” na barra de categorias.');
   if(!C.groups)return empty('Sorteie os grupos desta categoria primeiro.',`<br><button class="btn" data-tab="grupos">Ir para grupos</button>`);
   const gm=groupMatches(C),gd=gm.filter(m=>C.results[m.id]).length,done=groupsDone(C);
   const courtsCard=`<section class="card"><h2>Quadras do mata-mata</h2><div class="courts" style="margin-top:0">${courtChips(courtList(S,C,'k'),'kcourt')}</div></section>`;
@@ -144,24 +206,63 @@ function vKO(D,C){
   h+=`<div><button class="btn ghost sm" data-act="resetBracket">Refazer chaveamento</button></div>`;
   return h;
 }
+function vLive(){
+  let b;
+  if(!Sync.configured())b=`<p class="hint">Recurso desligado. Para os atletas acompanharem por um link, configure o Firebase em <b>src/config.js</b> (passo a passo no README, seção “Conta e nuvem”).</p>`;
+  else if(!Sync.signedIn())b=`<p class="hint">O link ao vivo exige uma conta. Toque em “Torneios” no topo da tela e entre ou crie a sua.</p><button class="btn" data-act="home">Ir para Torneios</button>`;
+  else if(!cloudOn(S))b=`<p class="hint">Este torneio está salvo só neste aparelho. Salve-o na nuvem para poder ativar o link ao vivo.</p><button class="btn" data-act="tCloud" data-id="${S.id}">Salvar este torneio na nuvem</button>`;
+  else if(!(S.pub&&S.pub.on))b=`<p class="hint">Ao ativar, cada alteração é publicada e os atletas veem tudo em tempo real, sem poder editar.${S.pub?' O link continua o mesmo de antes.':''}</p><button class="btn" data-act="liveOn">Ativar link ao vivo</button>`;
+  else{
+    const u=liveUrl();
+    b=`<p class="hint">Envie este link aos atletas (somente leitura):</p><input id="lurl" readonly value="${esc(u)}" onfocus="this.select()"><p class="hint syncst">${esc(ui.syncMsg)}</p>${location.protocol==='file:'?'<p class="hint"><b>Atenção:</b> abra o sistema por um endereço http(s) (veja o README) para o link funcionar nos outros aparelhos.</p>':''}<div class="row"><button class="btn" data-act="liveCopy">Copiar link</button><button class="btn ghost" data-act="liveNow">Publicar agora</button><button class="btn ghost" data-act="liveOff">Pausar</button></div>`;
+  }
+  return`<section class="card"><h2>Link ao vivo para os atletas</h2>${b}</section>`;
+}
+/* ---------- tela "Torneios": conta + lista de torneios ---------- */
+const when=ts=>ts?new Date(ts).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+function vHome(){
+  const sin=Sync.signedIn();
+  let acc;
+  if(!Sync.configured())acc=`<p class="hint" style="margin-top:0">Os torneios ficam salvos <b>só neste aparelho</b>. Para guardá-los na nuvem, acessar de qualquer lugar e não perder nada, configure o Firebase (README, seção “Conta e nuvem”).</p>`;
+  else if(!sin)acc=`<p class="hint" style="margin-top:0">Entre ou crie uma conta para guardar seus torneios na nuvem e acessá-los de qualquer aparelho. A senha não fica salva no aparelho.</p><div class="two"><label>E-mail<input id="aem" type="email" autocomplete="username"></label><label>Senha<input id="apw" type="password" autocomplete="current-password"></label></div><div class="row" style="margin-top:10px"><button class="btn" data-act="authLogin">Entrar</button><button class="btn ghost" data-act="authSignup">Criar conta</button><button class="btn ghost sm" data-act="authReset">Esqueci a senha</button></div>`;
+  else acc=`<p class="hint" style="margin-top:0">Conectado como <b>${esc(Sync.email())}</b>. Seus torneios são salvos na nuvem a cada alteração.</p><p class="hint syncst">${esc(ui.syncMsg)}</p><div class="row"><button class="btn ghost sm" data-act="authLogout">Sair da conta</button></div>`;
+  const list=idx.list.filter(visible).slice().sort((a,b)=>(b.at||0)-(a.at||0));
+  const have=new Set(idx.list.map(m=>m.id)),cloudOnly=(ui.cloud||[]).filter(x=>!have.has(x.id));
+  let rows=list.map(m=>{
+    const isCur=m.id===S.id,r=(ui.cloud||[]).find(x=>x.id===m.id);
+    const tag=m.owner?'<span class="tag">☁ na nuvem</span>':'<span class="tag">neste aparelho</span>';
+    const newer=r&&r.at>(m.at||0)?' <span class="tag warn">versão mais nova na nuvem</span>':'';
+    return`<div class="trow ${isCur?'cur':''}"><div class="tinfo"><b>${esc(m.name)}</b>${isCur?' <span class="tag on">aberto</span>':''}<br><span class="hint">${m.cats||0} categoria${m.cats===1?'':'s'} · ${m.teams||0} dupla${m.teams===1?'':'s'} · ${when(m.at)} ${tag}${newer}</span></div><div class="row"><button class="btn sm" data-act="tOpen" data-id="${m.id}">${isCur?'Continuar':'Abrir'}</button><button class="btn ghost sm" data-act="tDup" data-id="${m.id}">Duplicar</button>${sin&&!m.owner?`<button class="btn ghost sm" data-act="tCloud" data-id="${m.id}">Salvar na nuvem</button>`:''}<button class="btn ghost sm" data-act="tDel" data-id="${m.id}">Excluir</button></div></div>`;
+  }).join('');
+  rows+=cloudOnly.map(x=>`<div class="trow"><div class="tinfo"><b>${esc(x.name)}</b> <span class="tag">☁ só na nuvem</span><br><span class="hint">${when(x.at)}</span></div><div class="row"><button class="btn sm" data-act="tPull" data-id="${x.id}">Baixar e abrir</button><button class="btn ghost sm" data-act="tDel" data-id="${x.id}" data-cloud="1">Excluir</button></div></div>`).join('');
+  return`<section class="card"><h2>Conta</h2>${acc}</section><section class="card"><h2>Meus torneios <span class="count">${list.length+cloudOnly.length}</span></h2>${rows||'<div class="empty">Nenhum torneio ainda.</div>'}<button class="btn block" data-act="tNew">+ Novo torneio</button></section>`;
+}
 function vSettings(){
   const c=S.cfg;
   let h=`<section class="card"><h2>Torneio</h2><label>Nome<input value="${esc(c.name)}" data-change="cfg" data-k="name"></label></section>
 <section class="card"><h2>Quadras e horários</h2><div class="two"><label>Quadras<input type="number" inputmode="numeric" min="1" max="12" value="${c.courts}" data-change="cfg" data-k="courts"></label><label>Primeiro jogo do dia<input type="time" value="${esc(c.start)}" data-change="cfg" data-k="start"></label><label>Intervalo na quadra (min)<input type="number" inputmode="numeric" min="0" max="120" value="${c.gap}" data-change="cfg" data-k="gap"></label><label>Descanso mínimo da dupla (min)<input type="number" inputmode="numeric" min="0" max="120" value="${c.rest}" data-change="cfg" data-k="rest"></label></div><p class="hint">Cada quadra é reaproveitada assim que libera: a próxima categoria entra na quadra quando o último jogo anterior termina (mais o intervalo). A agenda se recalcula na hora.</p></section>`;
-  h+=`<section class="card"><h2>Categorias <span class="count">${S.cats.length}</span></h2><p class="hint">A ordem define a prioridade nas quadras: categorias de cima são agendadas primeiro.</p>`+S.cats.map((c,i)=>`<div class="catrow"><span class="nm"><b>${esc(c.name)}</b><br><span class="hint">${c.teams.length} duplas · jogos de ${c.dur} min${c.notBefore?' · a partir de '+esc(c.notBefore):''}</span></span><button class="ico" data-act="catUp" data-id="${c.id}" ${i===0?'disabled':''} aria-label="Subir">↑</button><button class="ico" data-act="catDown" data-id="${c.id}" ${i===S.cats.length-1?'disabled':''} aria-label="Descer">↓</button><button class="ico" data-act="editCat" data-id="${c.id}" aria-label="Editar">✎</button></div>`).join('')+`<button class="btn block" data-act="newCat">+ Nova categoria</button></section>`;
-  h+=`<section class="card"><h2>Backup</h2><p class="hint">Os dados ficam salvos neste navegador. Para guardar uma cópia ou levar para outro aparelho, gere o backup e cole o texto depois.</p><textarea id="bk" rows="4" placeholder="Cole aqui um backup para restaurar"></textarea><div class="row" style="margin-top:8px"><button class="btn ghost" data-act="backup">Gerar backup</button><button class="btn ghost" data-act="restore">Restaurar</button></div></section>
+  h+=`<section class="card"><h2>Categorias <span class="count">${S.cats.length}</span></h2><p class="hint">A ordem define a prioridade nas quadras: categorias de cima são agendadas primeiro.</p>`+S.cats.map((c,i)=>`<div class="catrow"><span class="nm"><b>${esc(c.name)}</b><br><span class="hint">${c.teams.length} duplas · jogos de ${c.dur} min${c.ko===false?' · sem mata-mata':''}${c.notBefore?' · a partir de '+esc(c.notBefore):''}</span></span><button class="ico" data-act="catUp" data-id="${c.id}" ${i===0?'disabled':''} aria-label="Subir">↑</button><button class="ico" data-act="catDown" data-id="${c.id}" ${i===S.cats.length-1?'disabled':''} aria-label="Descer">↓</button><button class="ico" data-act="editCat" data-id="${c.id}" aria-label="Editar">✎</button></div>`).join('')+`<button class="btn block" data-act="newCat">+ Nova categoria</button></section>`;
+  h+=`<section class="card"><h2>Cópia de segurança</h2><p class="hint">${cloudOn(S)?'Este torneio já é salvo na nuvem a cada alteração. ':'Este torneio está salvo só neste aparelho — baixe um arquivo de vez em quando (ou entre na sua conta para salvar na nuvem). '}Você também pode guardar uma cópia em arquivo ou levá-la para outro aparelho.</p><div class="row"><button class="btn ghost" data-act="bkdl">Baixar arquivo (.json)</button></div><label style="margin-top:10px">Restaurar de arquivo<input type="file" accept=".json,application/json" data-change="bkfile"></label><details style="margin-top:10px"><summary>Copiar e colar como texto</summary><textarea id="bk" rows="4" placeholder="Cole aqui um backup para restaurar"></textarea><div class="row" style="margin-top:8px"><button class="btn ghost" data-act="backup">Gerar texto</button><button class="btn ghost" data-act="restore">Restaurar texto</button></div></details></section>
+${vLive()}
 <section class="card"><h2>Começar de novo</h2><button class="btn danger" data-act="resetAll">Apagar tudo e criar novo torneio</button></section>`;
   return h;
 }
+const ICON={"duplas":"<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8\"/>","grupos":"<rect x=\"3\" y=\"3\" width=\"7.5\" height=\"7.5\" rx=\"2\"/><rect x=\"13.5\" y=\"3\" width=\"7.5\" height=\"7.5\" rx=\"2\"/><rect x=\"3\" y=\"13.5\" width=\"7.5\" height=\"7.5\" rx=\"2\"/><rect x=\"13.5\" y=\"13.5\" width=\"7.5\" height=\"7.5\" rx=\"2\"/>","jogos":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3.2 2\"/>","mata":"<path d=\"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z\"/><path d=\"M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3\"/>","ajustes":"<path d=\"M4 6h9M19 6h1M4 12h3M13 12h7M4 18h11M21 18h-1\"/><circle cx=\"16\" cy=\"6\" r=\"2.2\"/><circle cx=\"10\" cy=\"12\" r=\"2.2\"/><circle cx=\"18\" cy=\"18\" r=\"2.2\"/>"};
+const ic=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 const TABS=[['duplas','Duplas'],['grupos','Grupos'],['jogos','Jogos'],['mata','Mata-mata'],['ajustes','Ajustes']];
+function renderSub(){
+  const D=ui.D;if(!D)return;
+  if(ui.tab==='torneios'){$('#title').textContent='Meus torneios';$('#sub').textContent=Sync.signedIn()?'Conta: '+Sync.email():'Neste aparelho';return;}
+  $('#title').textContent=S.cfg.name;
+  const nt=S.cats.reduce((a,c)=>a+c.teams.length,0);
+  $('#sub').textContent=`${S.cats.length} categoria${S.cats.length>1?'s':''} · ${nt} dupla${nt===1?'':'s'} · ${S.cfg.courts} quadra${S.cfg.courts>1?'s':''}`+(D.sched.end!=null?` · término previsto ${fmt(D.sched.end)}`:'')+(cloudOn(S)?(ui.cloudErr?' · ⚠ sem sincronizar':' · ☁ na nuvem'):'');
+}
 function render(){
   const C=cur();S.cur=C.id;
   const D=derive(S);ui.D=D;
-  $('#title').textContent=S.cfg.name;
-  const nt=S.cats.reduce((a,c)=>a+c.teams.length,0);
-  $('#sub').textContent=`${S.cats.length} categoria${S.cats.length>1?'s':''} · ${nt} dupla${nt===1?'':'s'} · ${S.cfg.courts} quadra${S.cfg.courts>1?'s':''}`+(D.sched.end!=null?` · término previsto ${fmt(D.sched.end)}`:'');
-  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${ui.tab===k?'on':''}">${l}</button>`).join('');
-  const v={duplas:vTeams,grupos:vGroups,jogos:vGames,mata:vKO,ajustes:vSettings}[ui.tab];
+  renderSub();
+  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${ui.tab===k?'on':''}">${ic(k)}<span>${l}</span></button>`).join('');
+  const v={duplas:vTeams,grupos:vGroups,jogos:vGames,mata:vKO,ajustes:vSettings,torneios:vHome}[ui.tab]||vTeams;
   const scoped=['duplas','grupos','mata'].includes(ui.tab);
   $('#app').innerHTML=(scoped?catBar(C):'')+v(D,C);
 }
@@ -172,6 +273,45 @@ function normName(s){
   if(s.includes('/'))s=s.split('/').map(x=>x.trim()).filter(Boolean).join(' / ');
   return s;
 }
+/* ---------- importação de planilha ---------- */
+function importPlan(plan){
+  return plan.cats.map(g=>{
+    const C=g.name?S.cats.find(c=>_nz(c.name)===_nz(g.name)):cur();
+    const have=new Set(C?C.teams.map(t=>t.name.toLowerCase()):[]);
+    const add=g.teams.filter(n=>!have.has(n.toLowerCase()));
+    return{g,C,add,skip:g.teams.length-add.length};
+  });
+}
+async function onFile(el){
+  const f=el.files&&el.files[0];if(!f)return;
+  try{
+    if(/\.xls$/i.test(f.name))throw new Error('salve como .xlsx ou .csv (formato .xls antigo não é aceito)');
+    const buf=await f.arrayBuffer();
+    const rows=(/\.xlsx$/i.test(f.name)||isZip(buf))?await parseXlsx(buf):parseCSV(decodeText(buf));
+    const plan=rowsToTeams(rows);
+    if(!plan.total){toast('Nenhuma dupla encontrada na planilha');return;}
+    ui.imp=plan;
+    const ip=importPlan(plan),n=ip.reduce((s,x)=>s+x.add.length,0);
+    const li=ip.map(x=>{
+      const nome=x.g.name||(x.C&&x.C.name)||'';
+      const ex=x.add.slice(0,3).map(esc).join('; ')+(x.add.length>3?'; …':'');
+      return`<li><b>${esc(nome)}</b>${x.C?'':' <span class="hint">(categoria nova)</span>'}: ${x.add.length} dupla${x.add.length===1?'':'s'}${x.skip?', '+x.skip+' já cadastrada'+(x.skip>1?'s (ignoradas)':' (ignorada)'):''}${x.C&&x.C.groups&&x.add.length?'<br><span class="hint">O sorteio desta categoria será desfeito.</span>':''}${ex?'<br><span class="hint">'+ex+'</span>':''}</li>`;}).join('');
+    openModal(`<p><b>Importar planilha</b></p><p class="hint" style="margin-top:0">${plan.total} dupla${plan.total===1?'':'s'} lida${plan.total===1?'':'s'}${plan.dups?'; '+plan.dups+' repetida'+(plan.dups>1?'s':'')+' na própria planilha (ignorada'+(plan.dups>1?'s':'')+')':''}.</p><ul class="q-list" style="padding-left:18px">${li}</ul>${n?'':'<p class="hint">Todas já estão cadastradas; nada a importar.</p>'}<div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button>${n?'<button class="btn" data-m="impok">Importar '+n+'</button>':''}</div>`);
+  }catch(e){toast('Não foi possível ler a planilha: '+e.message);}
+  el.value='';
+}
+function applyImport(){
+  const ip=importPlan(ui.imp);let n=0,created=0;
+  ip.forEach(x=>{
+    if(!x.add.length)return;
+    let C=x.C;
+    if(!C){C=newCat('c'+(S.nextCat++),x.g.name,{dur:cur().dur});S.cats.push(C);created++;}
+    if(C.groups)wipe(C);
+    x.add.forEach(nm=>C.teams.push({id:'t'+(C.nextId++),name:nm}));n+=x.add.length;
+  });
+  ui.imp=null;commit();
+  toast(n+' dupla'+(n===1?'':'s')+' importada'+(n===1?'':'s')+(created?' · '+created+' categoria'+(created>1?'s':'')+' criada'+(created>1?'s':''):''));
+}
 function addTeams(C,names){
   const have=new Set(C.teams.map(t=>t.name.toLowerCase()));
   const add=[];let dup=0;
@@ -181,18 +321,96 @@ function addTeams(C,names){
   if(dup)toast(dup+' repetida(s) ignorada(s)');
   return true;
 }
+/* Toda alteração de placar (digitar, W.O., limpar) passa por aqui. Se o jogo é da fase de grupos e o
+   mata-mata já existe, uma correção que muda classificados/cruzamentos pede confirmação e refaz a chave. */
+function koDoneCount(C){return koMatches(C).filter(m=>m.result).length;}
+function resetKO(C){
+  Object.keys(C.results).forEach(k=>{if(k[0]==='K')delete C.results[k];});
+  [S.overrides,S.pins||{}].forEach(o=>Object.keys(o).forEach(k=>{if(k.startsWith(C.id+'/K'))delete o[k];}));
+  C.bracket=null;
+}
+/* Retirar dupla (desistência/lesão): jogos pendentes viram W.O.; se isso muda os classificados com a chave já feita, confirma antes. */
+function retireTeam(C,t){
+  const snap=JSON.stringify(C.results);
+  t.out=true;
+  const n=autoWO(C);
+  if(C.bracket){
+    let nb=null;try{nb=bracketSlots(C);}catch(e){}
+    const same=nb&&JSON.stringify(nb)===JSON.stringify({size:C.bracket.size,slots:C.bracket.slots,n:C.bracket.n});
+    if(!same){
+      confirmBox('Retirar esta dupla muda os classificados ou o cruzamento do mata-mata. A chave será refeita e os resultados do mata-mata desta categoria serão apagados. Continuar?','Retirar e refazer a chave').then(ok=>{
+        if(!ok){C.results=JSON.parse(snap);t.out=false;return render();}
+        resetKO(C);if(nb&&groupsDone(C))createBracket(C);autoWO(C);
+        commit();toast('Dupla retirada; mata-mata refeito');
+      });
+      return;
+    }
+  }
+  commit();toast(n?'Dupla retirada: '+n+' jogo'+(n>1?'s':'')+' por W.O.':'Dupla retirada');
+}
+function warnConflicts(){const n=conflicts(ui.D).length;if(n)toast('⚠ '+n+' conflito'+(n>1?'s':'')+' na agenda — veja o aviso no topo de Jogos');}
+function applyBackup(o){
+  if(!o||(!Array.isArray(o.teams)&&!Array.isArray(o.cats)))throw new Error('formato');
+  const keep={id:S.id,owner:S.owner,pub:S.pub};
+  S=migrate(o);S.id=keep.id;S.owner=keep.owner;S.pub=keep.pub;
+  S.cats.forEach(C=>{if(C.bracket)autoWO(C,{group:false});});
+}
+/* ---------- torneios (abrir, criar, duplicar, excluir, nuvem) ---------- */
+function goDefaultTab(){ui.tab=S.cats.some(c=>c.groups)?'jogos':(cur().teams.length>=2?'grupos':'duplas');ui.fcat='';ui.court=0;ui.moving=null;}
+async function openT(id){
+  await flushPush();
+  let s=readT(id);const m=idx.list.find(x=>x.id===id);
+  if(s&&m&&cloudOn(m)){
+    const r=(ui.cloud||[]).find(x=>x.id===id);
+    if(r&&r.at>(s.at||0)&&await confirmBox('Existe uma versão mais recente deste torneio na nuvem (editada em outro aparelho). Usar a da nuvem?','Usar a da nuvem')){
+      try{const c=await Sync.get(id);if(c){c.id=id;c.owner=Sync.uid();s=migrate(c);lsSet(TK(id),JSON.stringify(s));}}catch(e){toast('Não foi possível baixar da nuvem: '+e.message);}
+    }
+  }
+  if(!s){toast('Torneio não encontrado neste aparelho');return;}
+  S=s;idx.cur=id;const i=idx.list.findIndex(x=>x.id===id);if(i>=0)idx.list[i]=metaOf(s);lsSet(IDXK,JSON.stringify(idx));
+  goDefaultTab();render();window.scrollTo(0,0);
+}
+async function refreshCloud(){
+  if(!Sync.configured()||!Sync.signedIn())return;
+  try{ui.cloud=await Sync.list();}catch(e){ui.cloud=null;toast('Não foi possível ler a nuvem: '+e.message);}
+  if(ui.tab==='torneios')render();
+}
+function afterAuth(){ui.syncMsg='';ui.cloud=null;ensureVisible();render();refreshCloud();if(cloudOn(S))schedulePush(S);}
+async function doLogout(){
+  await flushPush();Sync.logout();clearTimeout(pt);pt=null;
+  ui.cloud=null;ui.syncMsg='';ui.cloudErr=false;ensureVisible();goDefaultTab();ui.tab='torneios';render();toast('Você saiu da conta');
+}
+function setResult(m,rec){
+  const C=catOf(m.cat),old=C.results[m.lid],before=C.bracket?koDoneCount(C):0;
+  if(rec)C.results[m.lid]=rec;else delete C.results[m.lid];
+  if(m.phase==='group'&&C.bracket){
+    let nb=null;try{nb=bracketSlots(C);}catch(e){}
+    const same=nb&&JSON.stringify(nb)===JSON.stringify({size:C.bracket.size,slots:C.bracket.slots,n:C.bracket.n});
+    if(!same){
+      confirmBox('Esta correção muda os classificados ou o cruzamento do mata-mata. A chave será refeita e os resultados do mata-mata desta categoria serão apagados. Continuar?','Corrigir e refazer a chave').then(ok=>{
+        if(!ok){if(old)C.results[m.lid]=old;else delete C.results[m.lid];return render();}
+        resetKO(C);if(nb&&groupsDone(C))createBracket(C);
+        commit();toast('Placar corrigido; mata-mata refeito');
+      });
+      return;
+    }
+  }
+  commit();
+  if(C.bracket&&koDoneCount(C)<before-(m.phase==='ko'&&!rec?1:0))toast('Placar corrigido; jogos seguintes que dependiam dele foram desconsiderados');
+  else toast(rec?'Placar salvo':'Placar removido');
+}
 function onScore(inp){
   const card=inp.closest('[data-mid]'),gid=card.dataset.mid,ins=card.querySelectorAll('input.sc');
-  const m=ui.D.info[gid],C=catOf(m.cat);
+  const m=ui.D.info[gid];
   const va=ins[0].value.trim(),vb=ins[1].value.trim();
-  if(va===''&&vb===''){delete C.results[m.lid];return commit();}
+  if(va===''&&vb==='')return setResult(m,null);
   if(va===''||vb==='')return;
   const a=parseInt(va,10),b=parseInt(vb,10);
-  if(!(a>=0&&b>=0))return toast('Placar inválido');
-  if(a===b)return toast('Não há empate: informe o placar final');
+  if(!(a>=0&&b>=0)){toast('Placar inválido');return render();}
+  if(a===b){toast('Não há empate: informe o placar final');return render();}
   const rec={a,b};
   if(m.phase==='ko'){rec.ta=m.a;rec.tb=m.b;}
-  C.results[m.lid]=rec;commit();
+  setResult(m,rec);
 }
 const LIM={courts:[1,12],gap:[0,120],rest:[0,120]},LIMC={groupSize:[2,12],qualify:[1,8],target:[2,64]};
 function onCfg(el){
@@ -209,8 +427,8 @@ function onCat(el){
   commit();
 }
 function catModal(C){
-  const d=C?C.dur:(cur().dur||30);
-  openModal(`<p><b>${C?'Editar categoria':'Nova categoria'}</b></p><label>Nome<input id="cn" value="${C?esc(C.name):''}" placeholder="Ex.: Masculino Open"></label><div class="two" style="margin:8px 0 0"><label>Duração do jogo (min)<input id="cd" type="number" inputmode="numeric" min="5" max="180" value="${d}"></label><label>Não começar antes de<input id="cb" type="time" value="${C?esc(C.notBefore):''}"></label></div><p class="hint">Deixe o horário vazio para a categoria começar assim que houver quadra livre.</p><div class="acts" style="margin-top:14px">${C?`<button class="btn danger" style="margin-right:auto" data-m="catdel" data-id="${C.id}">Excluir</button>`:''}<button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="catsave" data-id="${C?C.id:''}">Salvar</button></div>`);
+  const d=C?C.dur:(cur().dur||15);
+  openModal(`<p><b>${C?'Editar categoria':'Nova categoria'}</b></p><label>Nome<input id="cn" value="${C?esc(C.name):''}" placeholder="Ex.: Masculino Open"></label><div class="two" style="margin:8px 0 0"><label>Duração do jogo (min)<input id="cd" type="number" inputmode="numeric" min="5" max="180" value="${d}"></label><label>Não começar antes de<input id="cb" type="time" value="${C?esc(C.notBefore):''}"></label></div><p class="hint">Deixe o horário vazio para a categoria começar assim que houver quadra livre.</p><label class="chk"><input type="checkbox" id="ck" ${!C||C.ko!==false?'checked':''}> Terá mata-mata</label><p class="hint" style="margin-top:0">Desmarque para categorias só de fase de grupos: não reserva quadras para mata-mata nem oferece chaveamento.</p><div class="acts" style="margin-top:14px">${C?`<button class="btn danger" style="margin-right:auto" data-m="catdel" data-id="${C.id}">Excluir</button>`:''}<button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="catsave" data-id="${C?C.id:''}">Salvar</button></div>`);
   setTimeout(()=>{const f=$('#cn');f&&f.focus();},0);
 }
 document.addEventListener('click',e=>{
@@ -220,12 +438,18 @@ document.addEventListener('click',e=>{
     if(m==='save'){const C=cur(),v=normName($('#en').value);if(!v)return toast('Informe o nome');const t=C.teams.find(x=>x.id===el.dataset.id);if(C.teams.some(x=>x.id!==t.id&&x.name.toLowerCase()===v.toLowerCase()))return toast('Nome já usado');t.name=v;closeModal();return commit();}
     if(m==='catsave'){
       const name=$('#cn').value.trim();if(!name)return toast('Informe o nome da categoria');
-      let dur=parseInt($('#cd').value,10);if(isNaN(dur))dur=30;dur=Math.min(180,Math.max(5,dur));
-      const nb=$('#cb').value||'';
+      let dur=parseInt($('#cd').value,10);if(isNaN(dur))dur=15;dur=Math.min(180,Math.max(5,dur));
+      const nb=$('#cb').value||'',ko=$('#ck').checked;
       const id=el.dataset.id;
-      if(id){const C=catOf(id);C.name=name;C.dur=dur;C.notBefore=nb;}
-      else{const nid='c'+(S.nextCat++);S.cats.push(newCat(nid,name,{dur,notBefore:nb}));S.cur=nid;ui.tab='duplas';}
+      if(id){const C=catOf(id);if(!ko&&C.bracket)return toast('Antes, desfaça o mata-mata desta categoria (aba Mata-mata › Refazer chaveamento)');C.name=name;C.dur=dur;C.notBefore=nb;C.ko=ko;}
+      else{const nid='c'+(S.nextCat++);S.cats.push(newCat(nid,name,{dur,notBefore:nb,ko}));S.cur=nid;ui.tab='duplas';}
       closeModal();return commit();
+    }
+    if(m==='impok'){closeModal();return applyImport();}
+    if(m==='tnok'){
+      const nm=$('#tn').value.trim()||'Novo torneio';closeModal();
+      flushPush().then(()=>{S=blankT(nm);ui.cloud=null;ui.fcat='';ui.court=0;ui.moving=null;ui.tab='duplas';commit();toast('Torneio criado');});
+      return;
     }
     if(m==='catdel'){
       closeModal();
@@ -248,7 +472,7 @@ document.addEventListener('click',e=>{
     case'editTeam':{const t=C.teams.find(x=>x.id===id);openModal(`<p><b>Editar dupla</b></p><input id="en" value="${esc(t.name)}"><div class="acts" style="margin-top:12px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="save" data-id="${id}">Salvar</button></div>`);setTimeout(()=>{const f=$('#en');f&&f.focus();},0);break;}
     case'delTeam':guardWipe(C,()=>{C.teams=C.teams.filter(x=>x.id!==id);});break;
     case'draw':{
-      const go=()=>{drawGroups(C);clearOverrides(S,C);autoCourtsIfNeeded(C);ui.swap=false;ui.sel=null;commit();toast('Grupos sorteados e agenda gerada');};
+      const go=()=>{drawGroups(C);clearOverrides(S,C);autoCourtsIfNeeded(C);autoWO(C);ui.swap=false;ui.sel=null;commit();toast('Grupos sorteados e agenda gerada');};
       if(C.groups&&(Object.keys(C.results).length||C.bracket))confirmBox('Sortear de novo apaga os resultados e o mata-mata desta categoria. Continuar?','Sortear de novo').then(ok=>{if(ok)go();});
       else go();break;}
     case'qmode':{
@@ -271,14 +495,97 @@ document.addEventListener('click',e=>{
     case'court':ui.court=+el.dataset.n;render();break;
     case'view':ui.view=el.dataset.v;render();break;
     case'pending':ui.pending=!ui.pending;render();break;
-    case'delay':S.overrides[el.dataset.gid]=fmt(+el.dataset.start+5);commit();break;
-    case'unover':delete S.overrides[el.dataset.gid];commit();break;
-    case'clear':{const m=ui.D.info[el.dataset.mid];delete catOf(m.cat).results[m.lid];commit();break;}
+    case'delay':{const gid=el.dataset.gid,p=S.pins&&S.pins[gid],t=fmt(+el.dataset.start+5);if(p&&p.t)p.t=t;else S.overrides[gid]=t;commit();warnConflicts();break;}
+    case'unover':{const gid=el.dataset.gid;delete S.overrides[gid];if(S.pins)delete S.pins[gid];commit();break;}
+    case'moveFrom':ui.moving=ui.moving===el.dataset.gid?null:el.dataset.gid;render();if(ui.moving)toast('Agora toque em “Trocar com este” no outro jogo');break;
+    case'moveTo':{
+      const a=ui.moving,b=el.dataset.gid,by=ui.D.sched.by;
+      if(!a||!by[a]||!by[b]){ui.moving=null;render();break;}
+      const pa=by[a],pb=by[b];
+      S.pins=S.pins||{};
+      S.pins[a]={c:pb.court,t:fmt(pb.start)};S.pins[b]={c:pa.court,t:fmt(pa.start)};
+      delete S.overrides[a];delete S.overrides[b];
+      ui.moving=null;commit();toast('Jogos trocados de lugar');warnConflicts();break;}
+    case'outTeam':{
+      const t=C.teams.find(x=>x.id===id);
+      confirmBox('Retirar “'+t.name+'”? Os jogos que ainda não foram disputados viram W.O. (18×0) para os adversários; os já disputados continuam valendo.','Retirar dupla').then(ok=>{if(ok)retireTeam(C,t);});
+      break;}
+    case'reinTeam':{const t=C.teams.find(x=>x.id===id);t.out=false;commit();toast('Dupla reinscrita. Os W.O. já lançados continuam; use “limpar” nos jogos para desfazê-los');break;}
+    case'wo':{
+      const m=ui.D.info[el.dataset.mid],side=el.dataset.side;
+      const name=side==='a'?m.aName:m.bName;
+      const apply=()=>{const rec={a:side==='a'?18:0,b:side==='b'?18:0,wo:true};if(m.phase==='ko'){rec.ta=m.a;rec.tb=m.b;}setResult(m,rec);};
+      if(m.result&&!m.result.wo)confirmBox('Substituir o placar lançado por W.O. (18×0 para '+name+')?','Aplicar W.O.').then(ok=>{if(ok)apply();});
+      else apply();
+      break;}
+    case'clear':{const m=ui.D.info[el.dataset.mid];setResult(m,null);break;}
     case'makeBracket':try{createBracket(C);commit();}catch(err){toast(err.message);}break;
-    case'resetBracket':confirmBox('Os resultados do mata-mata desta categoria serão apagados. Continuar?','Refazer').then(ok=>{if(ok){Object.keys(C.results).forEach(k=>{if(k[0]==='K')delete C.results[k];});C.bracket=null;Object.keys(S.overrides).forEach(k=>{if(k.startsWith(C.id+'/K'))delete S.overrides[k];});commit();}});break;
+    case'resetBracket':confirmBox('Os resultados do mata-mata desta categoria serão apagados. Continuar?','Refazer').then(ok=>{if(ok){resetKO(C);commit();}});break;
     case'backup':{const j=JSON.stringify(S);const t=$('#bk');t.value=j;t.select();try{navigator.clipboard.writeText(j).then(()=>toast('Backup copiado'),()=>toast('Selecione o texto e copie'));}catch(err){toast('Selecione o texto e copie');}break;}
-    case'restore':{try{const o=JSON.parse($('#bk').value);if(!o||(!Array.isArray(o.teams)&&!Array.isArray(o.cats)))throw 0;S=migrate(o);commit();toast('Backup restaurado');}catch(err){toast('Backup inválido');}break;}
-    case'resetAll':confirmBox('Apagar todas as categorias, duplas e resultados deste torneio?','Apagar tudo').then(ok=>{if(ok){S=newState();ui.tab='duplas';commit();}});break;
+    case'restore':{try{applyBackup(JSON.parse($('#bk').value));commit();toast('Backup restaurado');}catch(err){toast('Backup inválido');}break;}
+    case'bkdl':{
+      const url=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));
+      const l=document.createElement('a');l.href=url;l.download='torneio-'+String(S.cfg.name||'torneio').normalize('NFD').replace(/[^\w-]+/g,'_')+'.json';document.body.appendChild(l);l.click();l.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Arquivo de backup baixado');break;}
+    case'tpl':{
+      const url=URL.createObjectURL(new Blob([csvTemplate()],{type:'text/csv;charset=utf-8'}));
+      const l=document.createElement('a');l.href=url;l.download='modelo-duplas.csv';document.body.appendChild(l);l.click();l.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),2000);break;}
+    /* conta */
+    case'authLogin':case'authSignup':{
+      const em=$('#aem').value.trim(),pw=$('#apw').value;
+      if(!em||!pw){toast('Informe e-mail e senha');break;}
+      el.disabled=true;
+      (a==='authLogin'?Sync.login(em,pw):Sync.signUp(em,pw)).then(()=>{toast(a==='authLogin'?'Conectado':'Conta criada');afterAuth();},e=>{toast(e.message);el.disabled=false;});
+      break;}
+    case'authReset':{const em=$('#aem').value.trim();if(!em){toast('Digite seu e-mail no campo acima');break;}Sync.reset(em).then(()=>toast('Enviamos um e-mail para você redefinir a senha'),e=>toast(e.message));break;}
+    case'authLogout':doLogout();break;
+    /* torneios */
+    case'home':ui.tab='torneios';ui.swap=false;ui.sel=null;render();window.scrollTo(0,0);refreshCloud();break;
+    case'tOpen':openT(id);break;
+    case'tNew':openModal(`<p><b>Novo torneio</b></p><label>Nome<input id="tn" value="Novo torneio"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="tnok">Criar</button></div>`);setTimeout(()=>{const f=$('#tn');if(f){f.focus();f.select();}},0);break;
+    case'tDup':{
+      const src=id===S.id?S:readT(id);if(!src)break;
+      const s=migrate(JSON.parse(JSON.stringify(src)));
+      s.id=newId();s.owner=Sync.uid();s.pub=null;s.at=Date.now();s.cfg.name=src.cfg.name+' (cópia)';
+      lsSet(TK(s.id),JSON.stringify(s));idx.list.push(metaOf(s));lsSet(IDXK,JSON.stringify(idx));
+      if(cloudOn(s))pushNow(s);
+      toast('Torneio duplicado');render();break;}
+    case'tDel':{
+      const m=idx.list.find(x=>x.id===id),cl=(ui.cloud||[]).find(x=>x.id===id),name=m?m.name:(cl?cl.name:'torneio');
+      const inCloud=!!(el.dataset.cloud||(m&&cloudOn(m)));
+      confirmBox('Excluir “'+name+'”? '+(inCloud?'Isso apaga também a cópia na nuvem e o link dos atletas. ':'')+'Não dá para desfazer.','Excluir').then(async ok=>{
+        if(!ok)return;
+        try{if(inCloud)await Sync.remove(id);}catch(e){toast('Não foi possível excluir na nuvem: '+e.message);return;}
+        if(S.id===id){clearTimeout(pt);pt=null;}
+        try{localStorage.removeItem(TK(id));}catch(e){}
+        idx.list=idx.list.filter(x=>x.id!==id);
+        if(ui.cloud)ui.cloud=ui.cloud.filter(x=>x.id!==id);
+        if(S.id===id){const v=idx.list.filter(visible)[0];S=(v&&readT(v.id))||blankT('');idx.cur=S.id;}
+        lsSet(IDXK,JSON.stringify(idx));render();toast('Torneio excluído');
+      });
+      break;}
+    case'tCloud':{
+      if(!Sync.signedIn()){toast('Entre na sua conta primeiro');break;}
+      const s=id===S.id?S:readT(id);if(!s)break;
+      s.owner=Sync.uid();lsSet(TK(s.id),JSON.stringify(s));
+      const i=idx.list.findIndex(x=>x.id===s.id);if(i>=0)idx.list[i]=metaOf(s);lsSet(IDXK,JSON.stringify(idx));
+      pushNow(s).then(()=>{toast(ui.cloudErr?'Não foi possível salvar na nuvem':'Torneio salvo na nuvem');refreshCloud();render();});
+      render();break;}
+    case'tPull':{
+      Sync.get(id).then(c=>{
+        if(!c){toast('Torneio não encontrado na nuvem');return;}
+        c.id=id;c.owner=Sync.uid();const s=migrate(c);
+        lsSet(TK(id),JSON.stringify(s));if(!idx.list.some(x=>x.id===id))idx.list.push(metaOf(s));lsSet(IDXK,JSON.stringify(idx));
+        openT(id);
+      },e=>toast('Não foi possível baixar: '+e.message));
+      break;}
+    /* link ao vivo (usa o próprio salvamento na nuvem) */
+    case'liveOn':S.pub={on:true};ui.syncMsg='';commit();pushNow(S);break;
+    case'liveOff':S.pub=S.pub||{};S.pub.on=false;ui.syncMsg='';commit();break;
+    case'liveNow':setSt('Publicando…');pushNow(S);break;
+    case'liveCopy':{const u=liveUrl();try{navigator.clipboard.writeText(u).then(()=>toast('Link copiado'),()=>{const i=$('#lurl');i&&i.select();toast('Selecione e copie o link');});}catch(err){const i=$('#lurl');i&&i.select();toast('Selecione e copie o link');}break;}
+    case'resetAll':confirmBox('Apagar todas as categorias, duplas e resultados DESTE torneio (os outros torneios não são afetados)?','Apagar tudo').then(ok=>{if(ok){const keep={id:S.id,owner:S.owner,pub:S.pub},nm=S.cfg.name;S=newState();S.id=keep.id;S.owner=keep.owner;S.pub=keep.pub;S.cfg.name=nm;ui.tab='duplas';commit();}});break;
   }
 });
 /* ao sortear, se ainda não há quadras definidas para os grupos e há mais de uma quadra, divide automaticamente */
@@ -287,20 +594,40 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.classList.contains('sc'))return onScore(el);
   const k=el.dataset.change;
+  if(k==='file')return onFile(el);
   if(k==='cfg')return onCfg(el);
   if(k==='cat')return onCat(el);
   if(k==='mtime'){
-    const gid=el.dataset.gid;
-    const had=S.overrides[gid];delete S.overrides[gid];
+    /* mais tarde que o automático: atraso (os dependentes se ajustam); mais cedo: horário fixado exatamente ali */
+    const gid=el.dataset.gid;S.pins=S.pins||{};
+    const keepC=S.pins[gid]&&S.pins[gid].c;
+    delete S.overrides[gid];delete S.pins[gid];if(keepC)S.pins[gid]={c:keepC};
     const natural=derive(S).sched.by[gid].start,want=toMin(el.value);
     if(el.value&&want>natural)S.overrides[gid]=el.value;
-    else{if(el.value&&want<natural)toast('Mais cedo que '+fmt(natural)+' não dá: quadra ou dupla ocupada');}
-    commit();
+    else if(el.value&&want<natural)S.pins[gid]={...(keepC?{c:keepC}:{}),t:el.value};
+    commit();warnConflicts();
+  }
+  if(k==='mcourt'){
+    const gid=el.dataset.gid;S.pins=S.pins||{};
+    S.pins[gid]={...(S.pins[gid]||{}),c:+el.value};
+    commit();warnConflicts();
+  }
+  if(k==='bkfile'){
+    const f=el.files&&el.files[0];if(!f)return;
+    f.text().then(t=>{
+      const o=JSON.parse(t);
+      return confirmBox('Substituir o conteúdo DESTE torneio pelo do arquivo “'+f.name+'”?','Restaurar').then(ok=>{if(ok){applyBackup(o);commit();toast('Backup restaurado');}});
+    }).catch(()=>toast('Arquivo de backup inválido'));
+    el.value='';
   }
 });
+document.addEventListener('focusin',e=>{if(e.target.classList&&e.target.classList.contains('sc'))e.target.select();});
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&(e.target.id==='p1'||e.target.id==='p2')){e.preventDefault();document.querySelector('[data-act="addTeam"]').click();}
   if(e.key==='Enter'&&(e.target.id==='en'||e.target.id==='cn')){const b=document.querySelector('[data-m="save"],[data-m="catsave"]');b&&b.click();}
 });
-if(S.cats.some(c=>c.groups))ui.tab='jogos';else if(cur().teams.length>=2)ui.tab='grupos';
+goDefaultTab();
+window.addEventListener('online',()=>{if(ui.cloudErr&&cloudOn(S))schedulePush(S);});
+window.addEventListener('pagehide',()=>{if(pt)pushNow(S);});
 render();
+if(Sync.signedIn())refreshCloud();

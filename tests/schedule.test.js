@@ -30,7 +30,7 @@ function check(S,label){
  c1.groupCourts={0:[1],1:[2]};
  let D=check(S,'cat1+cat2');
  const l1=D.sched.list.filter(x=>x.cat==='c1'),l2=D.sched.list.filter(x=>x.cat==='c2');
- assert(l1.every(x=>{const m=D.info[x.gid];return m.group===0?x.court===1:x.court===2;}),'grupo->quadra');
+ assert(l1.filter(x=>D.info[x.gid].phase==='group').every(x=>{const m=D.info[x.gid];return m.group===0?x.court===1:x.court===2;}),'grupo->quadra');
  // quadra 3 nao usada pela cat1: cat2 comeca as 08:00 nela
  const first3=l2.filter(x=>x.court===3).sort((a,b)=>a.start-b.start)[0];
  assert.strictEqual(first3.start,A.toMin('08:00'));
@@ -70,5 +70,66 @@ for(const [courts,n1,n2,n3] of [[1,6,5,4],[2,9,7,8],[4,16,12,6],[3,10,10,10]]){
   S.cats.forEach(C=>{A.groupMatches(C).forEach((m,i)=>C.results[m.id]={a:18,b:i%9});A.createBracket(C);});
   D=check(S,'rand-ko'+courts);
   console.log(`quadras=${courts} jogos=${D.sched.list.length} fim=${A.fmt(D.sched.end)}`);
+}
+// 6) quadras liberadas no mata-mata são reaproveitadas por outra categoria (cenário misto + outra categoria)
+{const S=A.newState();S.cfg.courts=3;S.cfg.gap=5;S.cfg.rest=10;
+ const c1=S.cats[0];for(let i=1;i<=12;i++)c1.teams.push({id:'t'+i,name:'M'+i});c1.nextId=13;
+ c1.groupSize=4;c1.qualify=2;
+ const c2=addCat(S,'B',6,{groupSize:3,qualify:1,dur:30});
+ A.drawGroups(c1,rnd);A.drawGroups(c2,rnd);
+ c1.groupCourts={0:[1],1:[2],2:[3]};c2.groupCourts={0:[1,2,3],1:[1,2,3]};
+ A.groupMatches(c1).forEach((m,i)=>c1.results[m.id]={a:18,b:i%7});
+ A.createBracket(c1);c1.koCourts=[1,2];
+ const D=check(S,'misto+B');
+ const ko=D.sched.list.filter(x=>x.cat==='c1'&&D.info[x.gid].phase==='ko');
+ const koStart=Math.min(...ko.map(x=>x.start)),koEnd=Math.max(...ko.map(x=>x.end));
+ // a quadra 3 não é usada pelo mata-mata do misto: a cat B deve poder jogar nela durante o mata-mata
+ const bOn3=D.sched.list.filter(x=>x.cat==='c2'&&x.court===3);
+ assert(bOn3.some(x=>x.start>=koStart-1&&x.start<koEnd),'cat B deveria usar quadra livre durante o mata-mata do misto');
+ console.log('quadra liberada reaproveitada ok');
+}
+// 7) W.O.: 18x0 conta normalmente na classificação
+{const S=A.newState();const C=S.cats[0];for(let i=1;i<=4;i++)C.teams.push({id:'t'+i,name:'D'+i});C.nextId=5;A.drawGroups(C,rnd);
+ const m=A.groupMatches(C)[0];C.results[m.id]={a:0,b:18,wo:true};
+ const st=A.standings(C,m.group),w=st.find(r=>r.id===m.b),l=st.find(r=>r.id===m.a);
+ assert.strictEqual(w.v,1);assert.strictEqual(w.sp,18);assert.strictEqual(l.sp,-18);console.log('wo ok');}
+// 8) o mata-mata PREVISTO já ocupa a agenda (4 quartas + 2 semis + final + 3º) e a categoria seguinte espera por ele
+{const S=A.newState();S.cfg.courts=2;S.cfg.gap=0;S.cfg.rest=0;
+ const c1=S.cats[0];for(let i=1;i<=16;i++)c1.teams.push({id:'t'+i,name:'M'+i});c1.nextId=17;
+ c1.groupSize=4;c1.qualify=2;                                  // 4 grupos x 2 = 8 classificados
+ const c2=addCat(S,'B',8,{groupSize:4,qualify:2});
+ A.drawGroups(c1,rnd);A.drawGroups(c2,rnd);
+ c1.groupCourts={0:[1],1:[2],2:[1],3:[2]};c2.groupCourts={0:[1,2],1:[1,2]};c1.koCourts=[1,2];
+ let D=check(S,'previsto');
+ const ko1=D.sched.list.filter(x=>x.cat==='c1'&&D.info[x.gid].phase==='ko');
+ assert.strictEqual(ko1.length,8,'8 jogos previstos: 4 quartas + 2 semis + final + 3º');
+ assert(ko1.every(x=>D.info[x.gid].prov&&!D.info[x.gid].known),'previstos não aceitam placar');
+ const names=ko1.map(x=>D.info[x.gid].tag);
+ assert(names.some(n=>n.startsWith('Quartas'))&&names.some(n=>n.startsWith('Semifinal'))&&names.includes('Final (previsto)')&&names.some(n=>n.includes('3º lugar')));
+ // a categoria B não pode usar a mesma quadra no mesmo horário que o mata-mata previsto do misto (check já garante sem choque)
+ const endKO=Math.max(...ko1.map(x=>x.end)),endB=D.sched.range.c2.end;
+ // agenda ANTES de gerar a chave == agenda DEPOIS de gerar a chave (nada "pula" quando a fase de grupos termina)
+ const before={};D.sched.list.forEach(x=>before[x.gid]=x.court+'@'+x.start);
+ A.groupMatches(c1).forEach((m,i)=>c1.results[m.id]={a:18,b:i%9});A.groupMatches(c2).forEach((m,i)=>c2.results[m.id]={a:18,b:i%9});
+ const dMid=check(S,'grupos prontos, sem chave');
+ A.createBracket(c1);A.createBracket(c2);
+ const after={};const D3=check(S,'com chave');D3.sched.list.forEach(x=>after[x.gid]=x.court+'@'+x.start);
+ const mid={};dMid.sched.list.forEach(x=>mid[x.gid]=x.court+'@'+x.start);
+ assert.deepStrictEqual(after,mid,'criar a chave não pode mudar a agenda');
+ assert.deepStrictEqual(Object.keys(before).sort(),Object.keys(after).sort(),'mesmos jogos antes e depois');
+ console.log('mata-mata previsto ok: fim misto',A.fmt(D.sched.range.c1.end),'fim B',A.fmt(endB));
+}
+// 9) categoria sem mata-mata não reserva quadras para ele
+{const S=A.newState();S.cfg.courts=1;S.cfg.gap=0;S.cfg.rest=0;
+ const c1=S.cats[0];for(let i=1;i<=8;i++)c1.teams.push({id:'t'+i,name:'M'+i});c1.nextId=9;
+ const c2=addCat(S,'B',4,{groupSize:4,qualify:2});A.drawGroups(c1,rnd);A.drawGroups(c2,rnd);
+ let D=check(S,'com ko');const koCom=D.sched.list.filter(x=>x.cat==='c1'&&D.info[x.gid].phase==='ko').length,iniB=D.sched.range.c2.start;
+ assert(koCom>0);
+ c1.ko=false;D=check(S,'sem ko');
+ assert.strictEqual(D.sched.list.filter(x=>x.cat==='c1'&&D.info[x.gid].phase==='ko').length,0,'sem mata-mata: nenhum jogo previsto');
+ assert.strictEqual(A.provBracket(c1),null);assert.deepStrictEqual(A.koAll(c1),[]);
+ assert(D.sched.range.c2.start<iniB,'a categoria seguinte começa antes quando a anterior não reserva mata-mata');
+ assert.strictEqual(A.migrate(JSON.parse(JSON.stringify({...S,cats:S.cats.map(({ko,...r})=>r)}))).cats[0].ko,true,'estado antigo sem o campo = com mata-mata');
+ console.log('sem mata-mata ok');
 }
 console.log('TODOS OS TESTES OK');

@@ -4,17 +4,20 @@ Sistema web (HTML + CSS + JavaScript puro, sem build e sem dependências) para o
 
 ## O que faz
 
-- **Categorias** independentes (duplas, grupos, regras e mata-mata próprios) dividindo as mesmas quadras.
-- **Duplas**: cadastro individual ou em lote (uma por linha, `João / Pedro`).
+- **Categorias** independentes (cada uma pode ter ou não mata-mata: em *Editar categoria*, desmarque “Terá mata-mata” para categorias só de grupos) (duplas, grupos, regras e mata-mata próprios) dividindo as mesmas quadras.
+- **Duplas**: cadastro individual, em lote (uma por linha, `João / Pedro`) ou **importação de planilha** `.xlsx`/`.csv` (colunas `Categoria` opcional + `Jogador 1`/`Jogador 2`, ou `Dupla`; cria categorias novas, ignora repetidas e mostra uma prévia antes de confirmar). Há um modelo CSV para baixar na própria tela.
 - **Grupos**: define duplas por grupo, sorteia com tamanhos balanceados e permite trocar duplas manualmente antes dos jogos.
-- **Classificação**: vitórias, pontos pró, pontos contra e saldo. Desempate: vitórias › saldo › pontos pró › confronto direto.
+- **Classificação**: vitórias, pontos pró, pontos contra e saldo. Desempate: vitórias › saldo › confronto direto › pontos pró.
 - **Critérios de classificação** por categoria:
   - *Por grupo*: N primeiros de cada grupo.
   - *Por grupo + melhores*: N diretos por grupo + melhores colocados seguintes (ex.: melhores 3º) até completar o total.
   - *Ranking geral*: os N melhores de todos os grupos.
   - Entre grupos, a comparação usa aproveitamento (vitórias ÷ jogos); com grupos de tamanhos diferentes, descartam-se os confrontos contra as últimas colocadas dos grupos maiores.
 - **Mata-mata**: chave com folgas para os melhores quando o total não é potência de 2, evita confronto de dupla do mesmo grupo na 1ª fase, disputa de 3º lugar opcional, avanço automático.
-- **Agenda por quadras**: escolha em quais quadras cada grupo (e o mata-mata) joga. Cada jogo vai para a quadra permitida que o deixa começar mais cedo; a categoria seguinte entra quando a quadra libera. Atrasou? Ajuste o horário de um jogo (ou `+5 min`) e o que depende dele se desloca sozinho.
+- **Correção de placares**: qualquer placar pode ser corrigido a qualquer momento (alterando os números, usando **W.O.** ou **limpar**). Se a correção mudar quem se classifica ou o cruzamento do mata-mata, o sistema avisa e refaz a chave; no mata-mata, jogos seguintes que dependiam de um vencedor alterado são desconsiderados.
+- **Ordem manual dos jogos**: altere o horário (mais tarde *ou mais cedo*), a quadra, ou **troque dois jogos de lugar**. Um aviso lista conflitos (mesmo atleta em dois jogos ao mesmo tempo — também entre categorias —, mesma quadra ou fase do mata-mata fora de ordem).
+- **Retirar dupla** (desistência/lesão): os jogos que faltam viram W.O. (18×0) automaticamente, inclusive nas fases seguintes do mata-mata; o jogo já disputado vale.
+- **Agenda por quadras**: escolha em quais quadras cada grupo (e o mata-mata) joga. Cada jogo vai para a quadra permitida que o deixa começar mais cedo; a categoria seguinte entra quando a quadra libera. O mata-mata já é reservado na agenda desde o sorteio (ex.: 8 classificados = 4 quartas + 2 semis + final + 3º lugar, marcados como “previsto”), então a categoria seguinte só ocupa as quadras que realmente sobram. Atrasou? Ajuste o horário de um jogo (ou `+5 min`) e o que depende dele se desloca sozinho.
 
 ## Rodar localmente
 
@@ -35,12 +38,64 @@ npm test       # testes da lógica (Node 18+)
 
 > **Dados**: ficam no `localStorage` do navegador de cada aparelho (chave `futevolei-torneio-v1`). Abrir o site em outro celular começa um torneio vazio. Para levar o torneio, use **Ajustes → Gerar backup** e depois **Restaurar** no outro aparelho. Para sincronizar em tempo real entre aparelhos seria preciso um backend (ver "Próximos passos").
 
+## Conta, vários torneios e nuvem
+
+Sem configurar nada, o sistema funciona **offline** e guarda tudo neste aparelho — já com **vários torneios** (botão **Torneios** no topo: abrir, criar, duplicar e excluir). Para não perder dados e acessar de qualquer aparelho, ative a nuvem:
+
+- **Conta própria**: cadastro (e-mail e senha), login e “esqueci a senha” dentro do app. Cada usuário vê e cria apenas os **seus** torneios, salvos na nuvem **a cada alteração**.
+- **Torneios deste aparelho** (sem conta) podem ser enviados à nuvem depois, com “Salvar na nuvem”. Ao entrar em outro aparelho, os torneios da conta aparecem como “só na nuvem” e podem ser baixados. Se outro aparelho editou o torneio depois, o app avisa e pergunta qual versão usar.
+- **Link ao vivo para os atletas** (somente leitura): em **Ajustes → Link ao vivo**. A página `ver.html?t=<código>` mostra jogos (com horário e quadra), grupos e mata-mata e se atualiza sozinha. O código é aleatório e a lista de torneios não é pública.
+- **Cópia em arquivo**: Ajustes → Cópia de segurança → *Baixar arquivo (.json)* / *Restaurar de arquivo*.
+
+Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita por quem instala o sistema:
+
+1. Em [console.firebase.google.com](https://console.firebase.google.com) crie um projeto (pode desativar o Analytics).
+2. **Build → Realtime Database → Criar banco de dados** (modo bloqueado). Copie a URL do banco (`https://…firebasedatabase.app` ou `…firebaseio.com`).
+3. **Build → Authentication → Começar → Método de login → E-mail/senha → Ativar**. Não precisa criar usuários: o cadastro é feito pelo próprio app.
+4. **Realtime Database → Regras**, cole e **Publicar**. Cada pessoa só lê/escreve a própria área; o link público é leitura para todos e escrita só do dono:
+
+```json
+{
+  "rules": {
+    "usuarios": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "torneios": {
+          "$id": { ".validate": "newData.hasChildren(['at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000" }
+        },
+        "indice": {
+          "$id": { ".validate": "newData.hasChildren(['at','name'])" }
+        }
+      }
+    },
+    "torneios": {
+      "$id": {
+        ".read": true,
+        ".write": "auth != null && ((newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)) || (!newData.exists() && (!data.exists() || data.child('owner').val() === auth.uid)))",
+        ".validate": "newData.hasChildren(['owner','at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000"
+      }
+    }
+  }
+}
+```
+
+5. **Configurações do projeto (engrenagem) → Geral → Seus apps → `</>` Web**: registre um app e copie a `apiKey`. Preencha `src/config.js` com `apiKey` e `databaseURL`. (São identificadores públicos, não segredos.)
+6. Publique o site (GitHub Pages abaixo). No app: **Torneios → Criar conta**.
+
+Notas: a senha não fica salva (só o token da sessão); qualquer pessoa com o endereço do site pode criar uma conta (para restringir, desative novos cadastros em *Authentication → Configurações → Ações do usuário*); ao **Pausar** o link ele continua mostrando a última versão publicada; excluir um torneio apaga também a cópia na nuvem e o link; `ver.html?demo` mostra a pré-visualização do torneio aberto no próprio navegador, sem Firebase. Para testar sem conta real há um Firebase falso em `tests/fake-firebase.js`.
+
 ## Estrutura
 
 ```
-index.html        casca da página
+index.html        casca da página (organizador)
+ver.html          página pública somente leitura (atletas)
 src/core.js       lógica pura (sem DOM): sorteio, classificação, chave, agenda
 src/app.js        interface, eventos e persistência
+src/sync.js       conta (cadastro/login) e nuvem (Firebase, via REST)
+src/viewer.js     renderização da página pública
+src/import.js     leitura de planilhas (.xlsx sem biblioteca, .csv) e conversão em duplas
+src/config.js     chaves públicas do Firebase (vazio = só neste aparelho)
 src/styles.css    estilos (claro/escuro automático)
 tests/            testes de lógica (Node) e fumaça de UI (Playwright, opcional)
 ```

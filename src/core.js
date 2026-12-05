@@ -1,15 +1,15 @@
 /* Lógica pura do torneio (sem DOM): sorteio, classificação, chaveamento e agenda por quadra.
    Funciona no navegador (script clássico) e no Node (require), para poder ser testada. */
-const DEFAULT_CFG={name:'Torneio de Futevôlei',courts:2,start:'08:00',gap:5,rest:10};
-function newCat(id,name,o){return{id,name,teams:[],nextId:1,groupSize:4,qualify:2,qualMode:'group',target:8,third:true,dur:30,notBefore:'',groups:null,results:{},bracket:null,groupCourts:{},koCourts:null,...(o||{})};}
-function newState(){return{v:2,cfg:{...DEFAULT_CFG},cats:[newCat('c1','Categoria 1')],nextCat:2,cur:'c1',overrides:{}};}
+const DEFAULT_CFG={name:'Torneio de Futevôlei',courts:2,start:'08:00',gap:0,rest:0};
+function newCat(id,name,o){return{id,name,teams:[],nextId:1,groupSize:4,qualify:2,qualMode:'group',target:8,third:true,ko:true,dur:15,notBefore:'',groups:null,results:{},bracket:null,groupCourts:{},koCourts:null,...(o||{})};}
+function newState(){return{v:2,cfg:{...DEFAULT_CFG},cats:[newCat('c1','Categoria 1')],nextCat:2,cur:'c1',overrides:{},pins:{},pub:null,id:'',owner:'',at:0};}
 function migrate(s){
   const b=newState();
   if(s&&s.v===2&&Array.isArray(s.cats)&&s.cats.length)return{...b,...s,cfg:{...b.cfg,...(s.cfg||{})},cats:s.cats.map(c=>newCat(c.id,c.name,c))};
   if(s&&Array.isArray(s.teams)){
     const c=s.cfg||{};
-    const cat=newCat('c1','Categoria 1',{teams:s.teams,nextId:s.nextId||1,groupSize:c.groupSize||4,qualify:c.qualify||2,third:c.third!==false,dur:c.dur||30,groups:s.groups||null,results:s.results||{},bracket:s.bracket||null});
-    return{...b,cfg:{...b.cfg,name:c.name||b.cfg.name,courts:c.courts||2,start:c.start||'08:00',gap:c.gap!=null?c.gap:5},cats:[cat],cur:'c1',nextCat:2,overrides:{}};
+    const cat=newCat('c1','Categoria 1',{teams:s.teams,nextId:s.nextId||1,groupSize:c.groupSize||4,qualify:c.qualify||2,third:c.third!==false,dur:c.dur||15,groups:s.groups||null,results:s.results||{},bracket:s.bracket||null});
+    return{...b,cfg:{...b.cfg,name:c.name||b.cfg.name,courts:c.courts||2,start:c.start||'08:00',gap:c.gap!=null?c.gap:0},cats:[cat],cur:'c1',nextCat:2,overrides:{}};
   }
   return b;
 }
@@ -24,7 +24,7 @@ function groupLayout(n,size){
   return Array.from({length:g},(_,i)=>base+(i<extra?1:0));
 }
 function shuffle(arr,rnd=Math.random){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
-function clearOverrides(S,C){Object.keys(S.overrides).forEach(k=>{if(k.startsWith(C.id+'/'))delete S.overrides[k];});}
+function clearOverrides(S,C){[S.overrides,S.pins||{}].forEach(o=>Object.keys(o).forEach(k=>{if(k.startsWith(C.id+'/'))delete o[k];}));}
 function drawGroups(C,rnd){
   const sizes=groupLayout(C.teams.length,C.groupSize);
   const ids=shuffle(C.teams.map(t=>t.id),rnd);
@@ -45,19 +45,33 @@ function groupMatches(C){
   return out;
 }
 function standings(C,gi){
-  const tm=teamMap(C),g=C.groups[gi],rows={},res=[];
+  const tm=teamMap(C),g=C.groups[gi],rows={},res=[],games=[];
   g.teams.forEach(id=>rows[id]={id,name:tm[id].name,j:0,v:0,d:0,pp:0,pc:0,sp:0});
   groupMatches(C).filter(m=>m.group===gi).forEach(m=>{
     const r=C.results[m.id];if(!r)return;
     const A=rows[m.a],B=rows[m.b];
     A.j++;B.j++;A.pp+=r.a;A.pc+=r.b;B.pp+=r.b;B.pc+=r.a;
+    games.push({a:m.a,b:m.b,pa:r.a,pb:r.b});
     if(r.a>r.b){A.v++;B.d++;res.push([m.a,m.b]);}else{B.v++;A.d++;res.push([m.b,m.a]);}
   });
   const list=Object.values(rows);list.forEach(r=>r.sp=r.pp-r.pc);
-  const h2h=(x,y)=>{for(const[w,l]of res){if(w===x&&l===y)return-1;if(w===y&&l===x)return 1;}return 0;};
-  list.sort((a,b)=>b.v-a.v||b.sp-a.sp||b.pp-a.pp||h2h(a.id,b.id)||a.name.localeCompare(b.name,'pt'));
-  list.forEach((r,i)=>r.pos=i+1);
-  return list;
+  /* Desempate: vitórias › saldo › confronto direto › pontos pró.
+     Confronto direto entre as duplas empatadas (mini-ranking só com os jogos entre elas: vitórias, depois saldo). */
+  list.sort((a,b)=>b.v-a.v||b.sp-a.sp||a.name.localeCompare(b.name,'pt'));
+  const out=[];
+  for(let i=0;i<list.length;){
+    let j=i+1;while(j<list.length&&list[j].v===list[i].v&&list[j].sp===list[i].sp)j++;
+    const blk=list.slice(i,j);
+    if(blk.length>1){
+      const ids=new Set(blk.map(r=>r.id)),mini={};
+      blk.forEach(r=>mini[r.id]={v:0,sp:0});
+      games.forEach(x=>{if(!ids.has(x.a)||!ids.has(x.b))return;mini[x.a].sp+=x.pa-x.pb;mini[x.b].sp+=x.pb-x.pa;mini[x.pa>x.pb?x.a:x.b].v++;});
+      blk.sort((a,b)=>mini[b.id].v-mini[a.id].v||mini[b.id].sp-mini[a.id].sp||b.pp-a.pp||a.name.localeCompare(b.name,'pt'));
+    }
+    out.push(...blk);i=j;
+  }
+  out.forEach((r,i)=>r.pos=i+1);
+  return out;
 }
 function groupsDone(C){const gm=groupMatches(C);return gm.length>0&&gm.every(m=>C.results[m.id]);}
 /* Ranking entre grupos. Com grupos de tamanhos diferentes, descarta os confrontos contra as duplas
@@ -127,14 +141,19 @@ function fixConflicts(slots,grp){
   }
   return slots;
 }
-function createBracket(C){
+/* Calcula a chave (tamanho e posições) a partir dos classificados atuais, sem gravar. */
+function bracketSlots(C){
   const q=qualified(C),N=q.length;
   if(N<2)throw new Error('Poucas duplas classificadas');
   let size=2;while(size<N)size*=2;
   const grp={};q.forEach(x=>grp[x.id]=x.group);
   let slots=bracketOrder(size).map(s=>s<=N?q[s-1].id:null);
   slots=fixConflicts(slots,grp);
-  C.bracket={size,slots,n:N,third:!!C.third&&N>=4};
+  return{size,slots,n:N};
+}
+function createBracket(C){
+  const b=bracketSlots(C);
+  C.bracket={...b,third:!!C.third&&b.n>=4};
 }
 function koMatches(C){
   const b=C.bracket;if(!b)return[];
@@ -157,6 +176,17 @@ function koMatches(C){
   ms.forEach(m=>{m.feeders=(m.feeders||[]).filter(id=>!by[id].bye);});
   return ms;
 }
+/* Chave PREVISTA: enquanto a fase de grupos não termina (não há chave real), o mata-mata já ocupa a agenda
+   com o formato esperado pelo critério de classificação (ex.: 8 classificados = 4 quartas + 2 semis + final + 3º lugar).
+   Os "slots" são marcadores '#n' (n-ésimo classificado); os ids dos jogos são os mesmos da chave real. */
+function provBracket(C){
+  if(C.ko===false||C.bracket||!C.groups)return null;
+  const N=qualPlan(C).total;
+  if(N<2)return null;
+  let size=2;while(size<N)size*=2;
+  return{size,slots:bracketOrder(size).map(s=>s<=N?'#'+s:null),n:N,third:!!C.third&&N>=4,prov:true};
+}
+function koAll(C){const b=C.ko===false?null:(C.bracket||provBracket(C));return b?koMatches({...C,bracket:b}):[];}
 /* quadras permitidas: kind 'g' (grupo g) ou 'k' (mata-mata) */
 function courtList(S,C,kind,g){
   const n=Math.max(1,S.cfg.courts|0);
@@ -176,26 +206,33 @@ function schedule(S){
   const dayStart=toMin(S.cfg.start),gap=Math.max(0,+S.cfg.gap||0),rest=Math.max(0,+S.cfg.rest||0),nC=Math.max(1,S.cfg.courts|0);
   const floorOf=C=>C.notBefore?toMin(C.notBefore):0;
   let T;
-  const fresh=()=>({cf:Array(nC+1).fill(dayStart),tf:{},end:{},ge:{}});
+  /* cada quadra guarda seus intervalos ocupados [início, fim+intervalo); um jogo entra no primeiro
+     buraco em que cabe, então quadras liberadas no meio do dia (ex.: mata-mata em menos quadras)
+     podem ser usadas por outra categoria. */
+  const fresh=()=>({busy:Array.from({length:nC+1},()=>[]),tf:{},end:{},ge:{}});
+  const fit=(c,s,dur)=>{
+    for(const iv of T.busy[c]){if(s<iv.e&&s+dur+gap>iv.s)s=iv.e;}
+    return s;
+  };
   const startFor=(it,c,useOv)=>{
-    const C=it.C;let s=Math.max(T.cf[c],dayStart,floorOf(C));
+    const C=it.C;let s=Math.max(dayStart,floorOf(C));
     if(it.phase==='group'){s=Math.max(s,T.tf[C.id+':'+it.a]||0,T.tf[C.id+':'+it.b]||0);}
     else{
       if(it.round===0&&!it.third&&T.ge[C.id]!=null)s=Math.max(s,T.ge[C.id]+rest);
       for(const d of it.deps)s=Math.max(s,(T.end[d]||0)+rest);
     }
     if(useOv){const o=S.overrides[it.gid];if(o)s=Math.max(s,toMin(o));}
-    return s;
+    return fit(c,s,it.dur);
   };
-  const commit=(it,c,s)=>{
-    const e=s+it.dur;T.cf[c]=e+gap;T.end[it.gid]=e;
+  const commit=(it,c,s,reserved)=>{
+    const e=s+it.dur;if(!reserved){T.busy[c].push({s,e:e+gap});T.busy[c].sort((x,y)=>x.s-y.s);}T.end[it.gid]=e;
     if(it.phase==='group'){T.tf[it.C.id+':'+it.a]=e+rest;T.tf[it.C.id+':'+it.b]=e+rest;T.ge[it.C.id]=Math.max(T.ge[it.C.id]||0,e);}
     return e;
   };
   const plan=[];
   T=fresh();
   S.cats.forEach(C=>{
-    const dur=Math.max(1,+C.dur||30);
+    const dur=Math.max(1,+C.dur||15);
     let rem=groupMatches(C).map((m,i)=>({...m,C,dur,i,gid:C.id+'/'+m.id,courts:courtList(S,C,'g',m.group),deps:[]}));
     while(rem.length){
       const left={};rem.forEach(m=>left[m.group]=(left[m.group]||0)+1);
@@ -207,7 +244,7 @@ function schedule(S){
       commit(best.it,best.c,best.s);plan.push({it:best.it,court:best.c});
       rem=rem.filter(m=>m!==best.it);
     }
-    const ko=koMatches(C).filter(m=>!m.bye).sort((a,b)=>a.round-b.round||(a.third?-1:0)-(b.third?-1:0)||a.idx-b.idx);
+    const ko=koAll(C).filter(m=>!m.bye).sort((a,b)=>a.round-b.round||(a.third?-1:0)-(b.third?-1:0)||a.idx-b.idx);
     ko.forEach((m,i)=>{
       const it={...m,C,dur,i,gid:C.id+'/'+m.id,courts:courtList(S,C,'k'),deps:m.feeders.map(f=>C.id+'/'+f)};
       let best=null;
@@ -217,28 +254,70 @@ function schedule(S){
   });
   T=fresh();
   const by={},list=[],range={};
-  plan.forEach(p=>{
-    const s=startFor(p.it,p.court,true),e=commit(p.it,p.court,s),cid=p.it.C.id;
-    by[p.it.gid]={court:p.court,start:s,end:e,cat:cid};
-    list.push({gid:p.it.gid,court:p.court,start:s,end:e,cat:cid});
+  /* Ordem manual: S.pins[gid]={c:quadra, t:'HH:MM'}. Com horário (t) o jogo fica exatamente ali (pode ser mais cedo
+     que o automático) e reserva a quadra antes dos demais; só com quadra (c) ele muda de quadra e se encaixa no 1º buraco. */
+  const pins=S.pins||{};
+  const PL=plan.map(p=>{const pn=pins[p.it.gid]||null;return{p,pn,court:pn&&pn.c>=1&&pn.c<=nC?pn.c:p.court,fixed:!!(pn&&pn.t)};});
+  PL.forEach(x=>{if(x.fixed){const s0=toMin(x.pn.t);T.busy[x.court].push({s:s0,e:s0+x.p.it.dur+gap});}});
+  T.busy.forEach(a=>a.sort((x,y)=>x.s-y.s));
+  PL.forEach(({p,pn,court,fixed})=>{
+    const s=fixed?toMin(pn.t):startFor(p.it,court,true),e=commit(p.it,court,s,fixed),cid=p.it.C.id;
+    by[p.it.gid]={court,start:s,end:e,cat:cid};
+    list.push({gid:p.it.gid,court,start:s,end:e,cat:cid});
     const r=range[cid]||(range[cid]={start:s,end:e});r.start=Math.min(r.start,s);r.end=Math.max(r.end,e);
   });
   list.sort((a,b)=>a.start-b.start||a.court-b.court);
   return{by,list,range,start:list.length?Math.min(...list.map(x=>x.start)):null,end:list.length?Math.max(...list.map(x=>x.end)):null};
 }
+/* Dupla retirada (t.out): os jogos que faltam viram W.O. (18x0) para o adversário.
+   opts.group / opts.ko (padrão: ambos). No mata-mata repete até não surgir mais confronto com dupla retirada. */
+function autoWO(C,opts){
+  opts=opts||{};const doG=opts.group!==false,doK=opts.ko!==false;
+  const out=new Set(C.teams.filter(t=>t.out).map(t=>t.id));
+  if(!out.size||!C.groups)return 0;
+  let n=0;
+  const wo=(id,m,ko)=>{const ao=out.has(m.a),bo=out.has(m.b);if(ao===bo)return false;const r={a:ao?0:18,b:ao?18:0,wo:true};if(ko){r.ta=m.a;r.tb=m.b;}C.results[id]=r;return true;};
+  if(doG)groupMatches(C).forEach(m=>{if(!C.results[m.id]&&wo(m.id,m,false))n++;});
+  if(doK&&C.bracket){
+    for(let guard=0,again=true;again&&guard<12;guard++){again=false;
+      koMatches(C).forEach(m=>{if(m.bye||m.result||!m.a||!m.b)return;if(wo(m.id,m,true)){n++;again=true;}});}
+  }
+  return n;
+}
+const _cn=s=>String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+/* Conflitos na agenda (úteis quando se ajusta a ordem à mão): mesmo atleta em dois jogos ao mesmo tempo, dois jogos na
+   mesma quadra ao mesmo tempo e jogo do mata-mata começando antes de o jogo que o alimenta terminar. */
+function conflicts(D){
+  const out=[],L=D.sched.list,info=D.info;
+  const lb=gid=>info[gid].catName+' · '+info[gid].tag;
+  const byP={},byC={};
+  L.forEach(x=>{
+    (byC[x.court]=byC[x.court]||[]).push(x);
+    const m=info[x.gid];if(m.prov||!m.known)return;
+    const seen=new Map();
+    [m.aName,m.bName].forEach(n=>String(n).split('/').forEach(p=>{const k=_cn(p);if(k&&!seen.has(k))seen.set(k,p.trim());}));
+    seen.forEach((orig,k)=>{(byP[k]=byP[k]||{orig,l:[]}).l.push(x);});
+  });
+  const overl=(a,f)=>{a.sort((x,y)=>x.start-y.start);for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length&&a[j].start<a[i].end;j++)f(a[i],a[j]);};
+  Object.values(byP).forEach(({orig,l})=>overl(l,(x,y)=>out.push({type:'atleta',a:x.gid,b:y.gid,at:y.start,msg:orig+' está em dois jogos ao mesmo tempo ('+fmt(y.start)+'): '+lb(x.gid)+' e '+lb(y.gid)})));
+  Object.entries(byC).forEach(([ct,l])=>overl(l,(x,y)=>out.push({type:'quadra',a:x.gid,b:y.gid,at:y.start,msg:'Dois jogos na Quadra '+ct+' ao mesmo tempo ('+fmt(y.start)+'): '+lb(x.gid)+' e '+lb(y.gid)})));
+  L.forEach(x=>{(info[x.gid].feeders||[]).forEach(f=>{const fx=D.sched.by[info[x.gid].cat+'/'+f];if(fx&&x.start<fx.end)out.push({type:'dep',a:x.gid,b:info[x.gid].cat+'/'+f,at:x.start,msg:lb(x.gid)+' começa antes de '+lb(info[x.gid].cat+'/'+f)+' terminar'});});});
+  return out;
+}
 function cmp(a,b){for(let i=0;i<a.length;i++){if(a[i]!==b[i])return a[i]-b[i];}return 0;}
 function derive(S){
   const info={},ko={};
   S.cats.forEach(C=>{
-    const tm=teamMap(C),nm=id=>id?(tm[id]?tm[id].name:'?'):null;
+    const tm=teamMap(C),nm=id=>id?(id[0]==='#'?id.slice(1)+'º classificado':(tm[id]?tm[id].name:'?')):null;
     groupMatches(C).forEach(m=>{
       const r=C.results[m.id]||null,gid=C.id+'/'+m.id;
       info[gid]={...m,gid,lid:m.id,cat:C.id,catName:C.name,tag:'Grupo '+C.groups[m.group].name,aName:nm(m.a),bName:nm(m.b),result:r,done:!!r,known:true,winner:r?(r.a>r.b?m.a:m.b):null};
     });
-    ko[C.id]=koMatches(C);
-    ko[C.id].forEach(m=>{const gid=C.id+'/'+m.id;info[gid]={...m,gid,lid:m.id,cat:C.id,catName:C.name,aName:nm(m.a)||m.aSrc||'A definir',bName:nm(m.b)||m.bSrc||'A definir',done:!!m.result||m.bye,known:!!(m.a&&m.b)};});
+    const prov=!C.bracket,kl=koAll(C);
+    ko[C.id]=prov?[]:kl;
+    kl.forEach(m=>{const gid=C.id+'/'+m.id;info[gid]={...m,gid,lid:m.id,cat:C.id,catName:C.name,tag:prov?m.tag+' (previsto)':m.tag,prov,aName:nm(m.a)||m.aSrc||'A definir',bName:nm(m.b)||m.bSrc||'A definir',done:!!m.result||m.bye,known:!prov&&!!(m.a&&m.b)};});
   });
   return{info,ko,sched:schedule(S)};
 }
 
-if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,createBracket,koMatches,courtList,autoCourts,schedule,cmp,derive,DEFAULT_CFG};}
+if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,bracketSlots,createBracket,provBracket,koAll,koMatches,courtList,autoCourts,schedule,cmp,derive,autoWO,conflicts,DEFAULT_CFG};}
