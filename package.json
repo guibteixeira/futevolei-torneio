@@ -1,0 +1,11 @@
+{
+  "name": "futevolei-torneio",
+  "version": "1.0.0",
+  "description": "Gestor de torneios de futevôlei: categorias, grupos, quadras, agenda e mata-mata",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes serve .",
+    "test": "node tests/schedule.test.js && node tests/qualification.test.js"
+  },
+  "license": "MIT"
+}
