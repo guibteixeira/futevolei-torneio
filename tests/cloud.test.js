@@ -69,6 +69,27 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
   assert(!fb.tree().usuarios[uidA].torneios.torn1&&!fb.tree().usuarios[uidA].indice.torn1&&!fb.tree().torneios.torn1);
   assert.deepStrictEqual((await Sync.list()).map(x=>x.id),['torn2']);
 
+  // ---- alterar senha (exige a senha atual) ----
+  Sync.logout();await Sync.login('a@x.com','segredo1');
+  await assert.rejects(()=>Sync.changePassword('errada','novasenha1'),/Senha atual incorreta/);
+  await assert.rejects(()=>Sync.changePassword('segredo1','123'),/Senha fraca/);
+  await Sync.changePassword('segredo1','novasenha1');
+  assert(Sync.signedIn(),'continua logado com o novo token');assert(!JSON.stringify(store).includes('novasenha1'),'senha nova não é guardada');
+  Sync.logout();
+  await assert.rejects(()=>Sync.login('a@x.com','segredo1'),/incorretos/,'a senha antiga deixa de valer');
+  await Sync.login('a@x.com','novasenha1');
+
+  // ---- excluir conta: apaga dados, links públicos e o usuário ----
+  const SA=A.newState();SA.id='tornX';SA.at=7;SA.cfg.name='Para apagar';await Sync.save(SA,{pub:true});
+  const uidAA=Sync.uid();assert(fb.tree().usuarios[uidAA]&&fb.tree().torneios.tornX);
+  await assert.rejects(()=>Sync.deleteAccount('errada'),/Senha atual incorreta/);
+  assert(fb.tree().usuarios[uidAA],'senha errada não apaga nada');
+  await Sync.deleteAccount('novasenha1');
+  assert(!Sync.signedIn());assert(!fb.tree().usuarios||!fb.tree().usuarios[uidAA],'dados do usuário apagados');
+  assert(!fb.tree().torneios||!fb.tree().torneios.tornX,'link público apagado');
+  assert(!fb.users['a@x.com'],'usuário removido do Auth');
+  await assert.rejects(()=>Sync.login('a@x.com','novasenha1'),/incorretos/);
+
   // ---- sessão expirada é renovada sozinha ----
   Sync.logout();await Sync.signUp('short1@x.com','segredo3');   // o servidor falso devolve validade de 1 s
   const before=tokenNow();await Sync.list();

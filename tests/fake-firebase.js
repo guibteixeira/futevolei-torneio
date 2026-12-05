@@ -42,6 +42,15 @@ function start(){
         }
         if(op==='signInWithPassword'){const x=users[j.email];if(!x||x.password!==j.password)return err(res,400,'INVALID_LOGIN_CREDENTIALS');return ok(res,issue(x,/^short/.test(j.email)));}
         if(op==='sendOobCode'){if(!users[j.email])return err(res,400,'EMAIL_NOT_FOUND');return ok(res,{email:j.email});}
+        if(op==='update'){
+          const u=Object.values(users).find(x=>x.uid===tokens[j.idToken]);if(!u)return err(res,400,'INVALID_ID_TOKEN');
+          if(j.password){if(j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');u.password=j.password;}
+          return ok(res,issue(u));
+        }
+        if(op==='delete'){
+          const k=Object.keys(users).find(e=>users[e].uid===tokens[j.idToken]);if(!k)return err(res,400,'INVALID_ID_TOKEN');
+          delete users[k];return ok(res,{});
+        }
         return err(res,400,'OPERATION_NOT_ALLOWED');
       }
       if(req.method==='POST'&&path==='/v1/token'){

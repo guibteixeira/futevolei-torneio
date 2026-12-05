@@ -43,6 +43,8 @@ npm test       # testes da lógica (Node 18+)
 Sem configurar nada, o sistema funciona **offline** e guarda tudo neste aparelho — já com **vários torneios** (botão **Torneios** no topo: abrir, criar, duplicar e excluir). Para não perder dados e acessar de qualquer aparelho, ative a nuvem:
 
 - **Conta própria**: cadastro (e-mail e senha), login e “esqueci a senha” dentro do app. Cada usuário vê e cria apenas os **seus** torneios, salvos na nuvem **a cada alteração**.
+- **Menu lateral** (botão ☰ no topo): e-mail da conta, **alterar senha** (pede a senha atual), e-mail de redefinição, **sair da conta**, meus torneios, atalhos de salvar e cópia de segurança e **excluir minha conta** (apaga a conta e tudo o que está na nuvem, inclusive os links dos atletas; as cópias deste aparelho continuam, sem conta).
+- **Salvar alterações**: em *Ajustes* há um botão que grava na hora (neste aparelho e na nuvem) e mostra a hora da última gravação; fora isso, tudo é salvo sozinho a cada mudança.
 - **Torneios deste aparelho** (sem conta) podem ser enviados à nuvem depois, com “Salvar na nuvem”. Ao entrar em outro aparelho, os torneios da conta aparecem como “só na nuvem” e podem ser baixados. Se outro aparelho editou o torneio depois, o app avisa e pergunta qual versão usar.
 - **Link ao vivo para os atletas** (somente leitura): em **Ajustes → Link ao vivo**. A página `ver.html?t=<código>` mostra jogos (com horário e quadra), grupos e mata-mata e se atualiza sozinha. O código é aleatório e a lista de torneios não é pública.
 - **Cópia em arquivo**: Ajustes → Cópia de segurança → *Baixar arquivo (.json)* / *Restaurar de arquivo*.

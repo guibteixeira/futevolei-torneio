@@ -67,6 +67,27 @@ const Sync=(()=>{
     const r=await db('GET','/usuarios/'+me()+'/torneios/'+encodeURIComponent(id));
     return r&&r.data?JSON.parse(r.data):null;
   }
-  return{configured,signedIn:()=>!!auth,email:()=>auth?auth.email:'',uid:()=>auth?auth.uid:'',login,signUp,reset,logout:()=>store(null),save,remove,list,get};
+  /* confirma a senha atual (reautentica) antes de ações sensíveis; o Firebase exige login recente */
+  const BAD_PW={INVALID_LOGIN_CREDENTIALS:'Senha atual incorreta',INVALID_PASSWORD:'Senha atual incorreta',EMAIL_NOT_FOUND:'Senha atual incorreta'};
+  async function reauth(password){
+    if(!auth)throw new Error('Entre na sua conta');
+    const j=await idCall('signInWithPassword',{email:auth.email,password,returnSecureToken:true},BAD_PW);
+    setAuth(j);
+  }
+  async function changePassword(current,next){
+    await reauth(current);
+    setAuth(await idCall('update',{idToken:auth.idToken,password:next,returnSecureToken:true}));
+  }
+  /* apaga TODOS os dados da conta na nuvem (torneios, índice e links públicos) e depois a própria conta */
+  async function deleteAccount(password){
+    await reauth(password);
+    const uid=auth.uid,up={};
+    (await list()).forEach(t=>{up['torneios/'+t.id]=null;});
+    up['usuarios/'+uid]=null;
+    await db('PATCH','/',up);
+    await idCall('delete',{idToken:auth.idToken});
+    store(null);
+  }
+  return{configured,signedIn:()=>!!auth,email:()=>auth?auth.email:'',uid:()=>auth?auth.uid:'',login,signUp,reset,changePassword,deleteAccount,logout:()=>store(null),save,remove,list,get};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Sync;

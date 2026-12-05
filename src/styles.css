@@ -175,3 +175,18 @@ ol.teams li.out .nm .tag{text-decoration:none}
 .warn.info{border-color:var(--accent)}
 .csel{width:auto;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13px;font-weight:600}
 .match.moving{outline:2px solid var(--accent)}
+
+/* ---------- aba lateral (menu da conta) ---------- */
+.hbtn.menu{width:38px;height:38px;padding:0;display:grid;place-items:center}
+.hbtn.menu svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round}
+body.noscroll{overflow:hidden}
+#drawer .dov{position:fixed;inset:0;background:rgba(10,18,22,.5);z-index:40}
+#drawer .dpanel{position:fixed;top:0;right:0;bottom:0;width:min(88vw,340px);background:var(--card);border-left:1px solid var(--line);z-index:41;overflow-y:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.dhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:16px}
+.dsec{padding:12px 0;border-top:1px solid var(--line)}
+.dlabel{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.drow{display:block;width:100%;text-align:left;border:0;background:none;padding:10px;border-radius:8px;font-size:14.5px;font-weight:500;cursor:pointer;color:var(--ink)}
+.drow:hover{background:var(--soft)}
+.drow.danger{color:var(--bad)}
+.duser{display:flex;align-items:center;gap:10px;padding:4px 0 8px}
+.avatar{flex:none;width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-weight:700}

@@ -13,7 +13,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let idx=loadIdx();
 let S=loadCur();
-const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null,syncMsg:'',moving:null,cloud:null,cloudErr:false};
+const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null,syncMsg:'',moving:null,cloud:null,cloudErr:false,drawer:false,savedAt:0};
 function loadIdx(){
   try{const o=JSON.parse(lsGet(IDXK)||'null');if(o&&Array.isArray(o.list))return o;}catch(e){}
   const o={cur:'',list:[]};
@@ -32,7 +32,7 @@ function loadCur(){
 }
 function ensureVisible(){if(visible(metaOf(S)))return;const m=idx.list.filter(visible)[0];S=(m&&readT(m.id))||blankT('');idx.cur=S.id;lsSet(IDXK,JSON.stringify(idx));}
 function save(){
-  S.at=Date.now();
+  S.at=Date.now();ui.savedAt=S.at;
   lsSet(TK(S.id),JSON.stringify(S));
   const m=metaOf(S),i=idx.list.findIndex(x=>x.id===S.id);
   if(i>=0)idx.list[i]=m;else idx.list.push(m);
@@ -218,6 +218,22 @@ function vLive(){
   }
   return`<section class="card"><h2>Link ao vivo para os atletas</h2>${b}</section>`;
 }
+/* ---------- aba lateral (menu da conta) ---------- */
+function drawerHTML(){
+  const sin=Sync.signedIn(),cfgd=Sync.configured();
+  const row=(act,label,cls)=>`<button class="drow ${cls||''}" data-act="${act}">${label}</button>`;
+  let h=`<div class="dov" data-act="drawerClose"></div><aside class="dpanel" role="dialog" aria-label="Menu da conta"><div class="dhead"><b>Menu</b><button class="ico" data-act="drawerClose" aria-label="Fechar">✕</button></div>`;
+  h+=`<div class="dsec"><div class="dlabel">Conta</div>`;
+  if(!cfgd)h+=`<p class="hint" style="margin-top:0">Contas e nuvem não estão ativadas neste site; os torneios ficam só neste aparelho.</p>`;
+  else if(!sin)h+=`<p class="hint" style="margin-top:0">Você não está conectado. Entre para guardar seus torneios na nuvem.</p>`+row('home','Entrar ou criar conta');
+  else h+=`<div class="duser"><span class="avatar">${esc(Sync.email().charAt(0).toUpperCase())}</span><div class="nm"><b>${esc(Sync.email())}</b><br><span class="hint">${ui.cloudErr?'⚠ sem sincronizar':'☁ conectado'}</span></div></div>`+row('pwOpen','Alterar senha')+row('authReset2','Enviar e-mail de redefinição de senha')+row('authLogout','Sair da conta');
+  h+=`</div><div class="dsec"><div class="dlabel">Torneios</div>`+row('home','Meus torneios')+row('tNew','+ Novo torneio')+`</div>`;
+  h+=`<div class="dsec"><div class="dlabel">Torneio atual</div><p class="hint" style="margin-top:0"><b>${esc(S.cfg.name)}</b></p>`+row('goSettings','Ajustes e link ao vivo')+row('saveNow','Salvar alterações agora')+row('bkdl','Baixar cópia de segurança (.json)')+`</div>`;
+  if(cfgd&&sin)h+=`<div class="dsec"><div class="dlabel">Zona de perigo</div>`+row('delAcc','Excluir minha conta','danger')+`</div>`;
+  return h+`</aside>`;
+}
+function openDrawer(){ui.drawer=true;$('#drawer').innerHTML=drawerHTML();document.body.classList.add('noscroll');}
+function closeDrawer(){ui.drawer=false;$('#drawer').innerHTML='';document.body.classList.remove('noscroll');}
 /* ---------- tela "Torneios": conta + lista de torneios ---------- */
 const when=ts=>ts?new Date(ts).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 function vHome(){
@@ -239,7 +255,9 @@ function vHome(){
 }
 function vSettings(){
   const c=S.cfg;
-  let h=`<section class="card"><h2>Torneio</h2><label>Nome<input value="${esc(c.name)}" data-change="cfg" data-k="name"></label></section>
+  const hh=ts=>new Date(ts).toLocaleTimeString('pt-BR');
+  let h=`<section class="card"><h2>Salvar</h2><p class="hint" style="margin-top:0">As alterações já são gravadas sozinhas a cada mudança. Use o botão para gravar agora e conferir.</p><button class="btn block" data-act="saveNow" style="margin-top:0">Salvar alterações</button><p class="hint">${ui.savedAt?'Última gravação neste aparelho às '+hh(ui.savedAt)+'.':'Nenhuma alteração nesta sessão ainda.'} ${cloudOn(S)?'<span class="syncst">'+esc(ui.syncMsg)+'</span>':'Este torneio está salvo só neste aparelho.'}</p></section>
+<section class="card"><h2>Torneio</h2><label>Nome<input value="${esc(c.name)}" data-change="cfg" data-k="name"></label></section>
 <section class="card"><h2>Quadras e horários</h2><div class="two"><label>Quadras<input type="number" inputmode="numeric" min="1" max="12" value="${c.courts}" data-change="cfg" data-k="courts"></label><label>Primeiro jogo do dia<input type="time" value="${esc(c.start)}" data-change="cfg" data-k="start"></label><label>Intervalo na quadra (min)<input type="number" inputmode="numeric" min="0" max="120" value="${c.gap}" data-change="cfg" data-k="gap"></label><label>Descanso mínimo da dupla (min)<input type="number" inputmode="numeric" min="0" max="120" value="${c.rest}" data-change="cfg" data-k="rest"></label></div><p class="hint">Cada quadra é reaproveitada assim que libera: a próxima categoria entra na quadra quando o último jogo anterior termina (mais o intervalo). A agenda se recalcula na hora.</p></section>`;
   h+=`<section class="card"><h2>Categorias <span class="count">${S.cats.length}</span></h2><p class="hint">A ordem define a prioridade nas quadras: categorias de cima são agendadas primeiro.</p>`+S.cats.map((c,i)=>`<div class="catrow"><span class="nm"><b>${esc(c.name)}</b><br><span class="hint">${c.teams.length} duplas · jogos de ${c.dur} min${c.ko===false?' · sem mata-mata':''}${c.notBefore?' · a partir de '+esc(c.notBefore):''}</span></span><button class="ico" data-act="catUp" data-id="${c.id}" ${i===0?'disabled':''} aria-label="Subir">↑</button><button class="ico" data-act="catDown" data-id="${c.id}" ${i===S.cats.length-1?'disabled':''} aria-label="Descer">↓</button><button class="ico" data-act="editCat" data-id="${c.id}" aria-label="Editar">✎</button></div>`).join('')+`<button class="btn block" data-act="newCat">+ Nova categoria</button></section>`;
   h+=`<section class="card"><h2>Cópia de segurança</h2><p class="hint">${cloudOn(S)?'Este torneio já é salvo na nuvem a cada alteração. ':'Este torneio está salvo só neste aparelho — baixe um arquivo de vez em quando (ou entre na sua conta para salvar na nuvem). '}Você também pode guardar uma cópia em arquivo ou levá-la para outro aparelho.</p><div class="row"><button class="btn ghost" data-act="bkdl">Baixar arquivo (.json)</button></div><label style="margin-top:10px">Restaurar de arquivo<input type="file" accept=".json,application/json" data-change="bkfile"></label><details style="margin-top:10px"><summary>Copiar e colar como texto</summary><textarea id="bk" rows="4" placeholder="Cole aqui um backup para restaurar"></textarea><div class="row" style="margin-top:8px"><button class="btn ghost" data-act="backup">Gerar texto</button><button class="btn ghost" data-act="restore">Restaurar texto</button></div></details></section>
@@ -445,6 +463,28 @@ document.addEventListener('click',e=>{
       else{const nid='c'+(S.nextCat++);S.cats.push(newCat(nid,name,{dur,notBefore:nb,ko}));S.cur=nid;ui.tab='duplas';}
       closeModal();return commit();
     }
+    if(m==='pwok'){
+      const p0=$('#pw0').value,p1=$('#pw1').value,p2=$('#pw2').value;
+      if(!p0)return toast('Informe a senha atual');
+      if(p1.length<6)return toast('A nova senha precisa ter ao menos 6 caracteres');
+      if(p1!==p2)return toast('A confirmação não confere com a nova senha');
+      if(p1===p0)return toast('A nova senha deve ser diferente da atual');
+      el.disabled=true;
+      Sync.changePassword(p0,p1).then(()=>{closeModal();toast('Senha alterada');},e=>{toast(e.message);el.disabled=false;});
+      return;
+    }
+    if(m==='delok'){
+      const pw=$('#dpw').value;if(!pw)return toast('Digite sua senha para confirmar');
+      const uid=Sync.uid();el.disabled=true;
+      Sync.deleteAccount(pw).then(()=>{
+        /* as cópias deste aparelho continuam, agora como torneios só locais */
+        idx.list.forEach(x=>{if(x.owner===uid){const s=x.id===S.id?S:readT(x.id);if(s){s.owner='';s.pub=null;lsSet(TK(s.id),JSON.stringify(s));}x.owner='';}});
+        lsSet(IDXK,JSON.stringify(idx));
+        clearTimeout(pt);pt=null;ui.cloud=null;ui.syncMsg='';ui.cloudErr=false;
+        closeModal();ui.tab='torneios';render();toast('Conta excluída. Seus torneios continuam neste aparelho.');
+      },e=>{toast(e.message);el.disabled=false;});
+      return;
+    }
     if(m==='impok'){closeModal();return applyImport();}
     if(m==='tnok'){
       const nm=$('#tn').value.trim()||'Novo torneio';closeModal();
@@ -462,7 +502,26 @@ document.addEventListener('click',e=>{
   }
   if(el.dataset.tab){ui.tab=el.dataset.tab;ui.swap=false;ui.sel=null;render();window.scrollTo(0,0);return;}
   const a=el.dataset.act,id=el.dataset.id,C=cur();
+  if(ui.drawer&&a!=='drawerClose'&&el.closest('#drawer'))closeDrawer();
   switch(a){
+    case'menu':openDrawer();break;
+    case'drawerClose':closeDrawer();break;
+    case'goSettings':ui.tab='ajustes';render();window.scrollTo(0,0);break;
+    case'saveNow':{
+      /* aplica o campo que ainda está sendo editado (o "change" normal só dispara ao sair do campo) */
+      const ae=document.activeElement;
+      if(ae&&ae.dataset&&(ae.dataset.change||(ae.classList&&ae.classList.contains('sc'))))ae.dispatchEvent(new Event('change',{bubbles:true}));
+      else if(ae&&ae.blur)ae.blur();
+      setTimeout(async()=>{
+        save();
+        if(cloudOn(S)){await pushNow(S);toast(ui.cloudErr?'Salvo neste aparelho, mas NÃO foi para a nuvem':'Alterações salvas na nuvem');}
+        else toast('Alterações salvas neste aparelho');
+        render();
+      },0);
+      break;}
+    case'pwOpen':openModal(`<p><b>Alterar senha</b></p><label>Senha atual<input id="pw0" type="password" autocomplete="current-password"></label><label style="margin-top:8px">Nova senha (mín. 6 caracteres)<input id="pw1" type="password" autocomplete="new-password"></label><label style="margin-top:8px">Repita a nova senha<input id="pw2" type="password" autocomplete="new-password"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="pwok">Alterar senha</button></div>`);setTimeout(()=>{const f=$('#pw0');f&&f.focus();},0);break;
+    case'authReset2':Sync.reset(Sync.email()).then(()=>toast('Enviamos um e-mail para '+Sync.email()+' para redefinir a senha'),e=>toast(e.message));break;
+    case'delAcc':openModal(`<p><b>Excluir minha conta</b></p><p class="hint" style="margin-top:0">Isso apaga sua conta e <b>todos os seus torneios na nuvem</b>, inclusive os links dos atletas. As cópias salvas <b>neste aparelho</b> continuam, só que sem conta. Não dá para desfazer.</p><label>Digite sua senha para confirmar<input id="dpw" type="password" autocomplete="current-password"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn danger" data-m="delok">Excluir conta</button></div>`);setTimeout(()=>{const f=$('#dpw');f&&f.focus();},0);break;
     case'selCat':S.cur=id;ui.swap=false;ui.sel=null;commit();break;
     case'newCat':catModal(null);break;
     case'editCat':catModal(id?catOf(id):C);break;
@@ -623,6 +682,8 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('focusin',e=>{if(e.target.classList&&e.target.classList.contains('sc'))e.target.select();});
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&ui.drawer)closeDrawer();
+  if(e.key==='Enter'&&(e.target.id==='pw2'||e.target.id==='dpw')){const b=document.querySelector('[data-m="pwok"],[data-m="delok"]');b&&b.click();}
   if(e.key==='Enter'&&(e.target.id==='p1'||e.target.id==='p2')){e.preventDefault();document.querySelector('[data-act="addTeam"]').click();}
   if(e.key==='Enter'&&(e.target.id==='en'||e.target.id==='cn')){const b=document.querySelector('[data-m="save"],[data-m="catsave"]');b&&b.click();}
 });
