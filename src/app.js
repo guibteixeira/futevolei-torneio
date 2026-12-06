@@ -178,7 +178,13 @@ function koCourtsCard(D,C){
   const kl=D.sched.list.filter(x=>x.cat===C.id&&D.info[x.gid].phase==='ko');
   const range=kl.length?`Mata-mata previsto: <b>${fmt(Math.min(...kl.map(x=>x.start)))}</b> às <b>${fmt(Math.max(...kl.map(x=>x.end)))}</b> · ${kl.length} jogo${kl.length>1?'s':''}`:'';
   const cnt=Array.from({length:nC},(_,i)=>`<button class="chip ${sel.length===i+1?'on':''}" data-act="kcount" data-n="${i+1}">${i+1} quadra${i?'s':''}</button>`).join('');
-  return`<section class="card"><h2>Quadras do mata-mata</h2><p class="hint" style="margin-top:0">Quantas quadras usar:</p><div class="chips" style="padding-bottom:6px">${cnt}</div><p class="hint" style="margin:0 0 6px">Quais (toque para ligar ou desligar):</p><div class="courts" style="margin-top:0">${courtChips(sel,'kcourt')}</div>${range?`<p class="hint"><b>${range}</b></p>`:''}<p class="hint">Mais quadras terminam o mata-mata mais cedo; as que você deixar de fora ficam livres para as outras categorias.</p></section>`;
+  /* ajuste opcional por fase (ex.: quartas em 4 quadras, semifinal em 2, final em 1); sem ajuste a fase segue o padrão acima */
+  const ph=koPhases(C);
+  const per=ph.length>1?`<div class="phases"><p class="hint" style="margin:0 0 2px"><b>Por fase</b> (opcional): ajuste as quadras de cada fase. Sem ajuste, a fase usa as quadras escolhidas acima.</p>`+ph.map(p=>{
+    const eff=koCourtsByKey(S,C,p.key),custom=!!((C.koRoundCourts||{})[p.key]||[]).length;
+    return`<div class="phase"><div><b>${esc(p.name)}</b> <span class="hint">${p.n} jogo${p.n>1?'s':''}${custom?'':' · padrão'}</span></div><div class="courts" style="margin-top:4px">${Array.from({length:nC},(_,i)=>`<button class="cc ${eff.includes(i+1)?'on':''}" data-act="kphase" data-k="${p.key}" data-c="${i+1}">${i+1}</button>`).join('')}${custom?`<button class="clr" data-act="kphaseReset" data-k="${p.key}">↺ padrão</button>`:''}</div></div>`;
+  }).join('')+`</div>`:'';
+  return`<section class="card"><h2>Quadras do mata-mata</h2><p class="hint" style="margin-top:0">Quantas quadras usar (padrão para todas as fases):</p><div class="chips" style="padding-bottom:6px">${cnt}</div><p class="hint" style="margin:0 0 6px">Quais (toque para ligar ou desligar):</p><div class="courts" style="margin-top:0">${courtChips(sel,'kcourt')}</div>${per}${range?`<p class="hint"><b>${range}</b></p>`:''}<p class="hint">Mais quadras terminam o mata-mata mais cedo; as que você deixar de fora ficam livres para as outras categorias.</p></section>`;
 }
 function vKO(D,C){
   if(C.ko===false)return empty('Esta categoria não tem mata-mata (só fase de grupos). Para ativar, use “Editar” na barra de categorias.');
@@ -561,6 +567,16 @@ document.addEventListener('click',e=>{
       const n=+el.dataset.n,l=courtList(S,C,'k').slice(0,n);                 // reduzindo, mantém as primeiras escolhidas
       for(let c=1;l.length<n&&c<=(S.cfg.courts|0);c++)if(!l.includes(c))l.push(c);   // aumentando, acrescenta as de menor número
       C.koCourts=l.sort((x,y)=>x-y);commit();break;}
+    case'kphase':{
+      const k=el.dataset.k,c=+el.dataset.c,base=courtList(S,C,'k');
+      C.koRoundCourts=C.koRoundCourts||{};
+      const cur2=new Set(koCourtsByKey(S,C,k));
+      if(cur2.has(c)){if(cur2.size>1)cur2.delete(c);else return toast('Mantenha ao menos uma quadra');}else cur2.add(c);
+      const l=[...cur2].sort((x,y)=>x-y);
+      if(JSON.stringify(l)===JSON.stringify(base))delete C.koRoundCourts[k];   // igual ao padrão: volta a seguir o padrão
+      else C.koRoundCourts[k]=l;
+      commit();break;}
+    case'kphaseReset':if(C.koRoundCourts)delete C.koRoundCourts[el.dataset.k];commit();break;
     case'kcourt':{const c=+el.dataset.c,cur2=new Set(courtList(S,C,'k'));if(cur2.has(c)){if(cur2.size>1)cur2.delete(c);else return toast('Mantenha ao menos uma quadra');}else cur2.add(c);C.koCourts=[...cur2].sort((x,y)=>x-y);commit();break;}
     case'fcat':ui.fcat=id||'';render();break;
     case'court':ui.court=+el.dataset.n;render();break;

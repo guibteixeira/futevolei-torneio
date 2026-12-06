@@ -142,4 +142,36 @@ for(const [courts,n1,n2,n3] of [[1,6,5,4],[2,9,7,8],[4,16,12,6],[3,10,10,10]]){
  assert(e1>e2&&e2>=e4,'mais quadras terminam antes: '+[e1,e2,e4].map(A.fmt).join(' > '));
  console.log('quadras do mata-mata: 1 quadra termina',A.fmt(e1),'| 2 quadras',A.fmt(e2),'| 4 quadras',A.fmt(e4));
 }
+// 11) quadras POR FASE do mata-mata (ex.: quartas em 4 quadras, semifinal em 2, final em 1)
+{const S=A.newState();S.cfg.courts=4;S.cfg.gap=0;S.cfg.rest=0;
+ const c1=S.cats[0];for(let i=1;i<=16;i++)c1.teams.push({id:'t'+i,name:'M'+i});c1.nextId=17;c1.groupSize=4;c1.qualify=2;   // 8 classificados
+ A.drawGroups(c1,rnd);A.autoCourts(S,c1);
+ const ph=A.koPhases(c1);
+ assert.deepStrictEqual(ph.map(p=>p.key+':'+p.n),['2:4','1:2','0:1','T:1']);
+ assert.deepStrictEqual(ph.map(p=>p.name),['Quartas de final','Semifinal','Final','Disputa de 3º lugar']);
+ const phaseOf=(D,x)=>A.koPhaseKey(D.info[x.gid],3);
+ const noOverlap=(D)=>{const by={};D.sched.list.forEach(x=>(by[x.court]=by[x.court]||[]).push(x));Object.values(by).forEach(a=>{a.sort((p,q)=>p.start-q.start);for(let i=1;i<a.length;i++)assert(a[i].start>=a[i-1].end,'choque de quadra');});};
+ // escolha geral = 4 quadras; fases ajustadas
+ c1.koCourts=[1,2,3,4];
+ c1.koRoundCourts={'1':[1,2],'0':[1],'T':[2]};   // quartas seguem o padrão (4 quadras)
+ let D=A.derive(S);noOverlap(D);
+ const ko=D.sched.list.filter(x=>D.info[x.gid].phase==='ko'),on=k=>[...new Set(ko.filter(x=>phaseOf(D,x)===k).map(x=>x.court))].sort();
+ assert.deepStrictEqual(on('1').filter(c=>![1,2].includes(c)),[],'semifinais só nas quadras 1-2');
+ assert.deepStrictEqual(on('0'),[1],'final só na quadra 1');
+ assert.deepStrictEqual(on('T'),[2],'3º lugar só na quadra 2');
+ assert(on('2').length>=3,'quartas usam várias quadras ao mesmo tempo (padrão geral): '+on('2'));
+ // dependências respeitadas (check() usa só a escolha geral, então conferimos à mão)
+ ko.forEach(x=>{(D.info[x.gid].feeders||[]).forEach(f=>assert(x.start>=D.sched.by['c1/'+f].end,'KO antes do alimentador'));});
+ // sem ajustes por fase tudo volta ao padrão geral
+ c1.koRoundCourts={};D=A.derive(S);noOverlap(D);
+ const k2=D.sched.list.filter(x=>D.info[x.gid].phase==='ko');assert(new Set(k2.map(x=>x.court)).size>=3,'padrão geral: várias quadras');
+ // quadra por fase inválida (acima do nº de quadras) é ignorada
+ c1.koRoundCourts={'0':[9]};assert.deepStrictEqual(A.koCourtsByKey(S,c1,'0'),[1,2,3,4]);
+ // fase com 1 quadra na final: mesmo total de jogos
+ c1.koRoundCourts={'0':[3],'T':[4]};D=A.derive(S);assert.strictEqual(D.sched.list.filter(x=>D.info[x.gid].phase==='ko').length,8);
+ const f=D.sched.list.find(x=>D.info[x.gid].phase==='ko'&&phaseOf(D,x)==='0');assert.strictEqual(f.court,3);
+ // estado antigo sem o campo
+ assert.deepStrictEqual(A.migrate(JSON.parse(JSON.stringify({...S,cats:S.cats.map(({koRoundCourts,...r})=>r)}))).cats[0].koRoundCourts,{});
+ console.log('quadras por fase ok');
+}
 console.log('TODOS OS TESTES OK');

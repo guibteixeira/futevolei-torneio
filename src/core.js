@@ -1,7 +1,7 @@
 /* Lógica pura do torneio (sem DOM): sorteio, classificação, chaveamento e agenda por quadra.
    Funciona no navegador (script clássico) e no Node (require), para poder ser testada. */
 const DEFAULT_CFG={name:'Torneio de Futevôlei',courts:2,start:'08:00',gap:0,rest:0};
-function newCat(id,name,o){return{id,name,teams:[],nextId:1,groupSize:4,qualify:2,qualMode:'group',target:8,third:true,ko:true,dur:15,notBefore:'',groups:null,results:{},bracket:null,groupCourts:{},koCourts:null,...(o||{})};}
+function newCat(id,name,o){return{id,name,teams:[],nextId:1,groupSize:4,qualify:2,qualMode:'group',target:8,third:true,ko:true,dur:15,notBefore:'',groups:null,results:{},bracket:null,groupCourts:{},koCourts:null,koRoundCourts:{},...(o||{})};}
 function newState(){return{v:2,cfg:{...DEFAULT_CFG},cats:[newCat('c1','Categoria 1')],nextCat:2,cur:'c1',overrides:{},pins:{},pub:null,id:'',owner:'',at:0};}
 function migrate(s){
   const b=newState();
@@ -194,6 +194,26 @@ function courtList(S,C,kind,g){
   l=l.filter(c=>c>=1&&c<=n);
   return l.length?l:Array.from({length:n},(_,i)=>i+1);
 }
+/* Quadras do mata-mata POR FASE. A fase é contada a partir da final (assim vale para qualquer tamanho de chave):
+   '0' = final, '1' = semifinal, '2' = quartas, '3' = oitavas...; 'T' = disputa de 3º lugar.
+   C.koRoundCourts[fase] (opcional) sobrepõe a escolha geral C.koCourts. */
+function koPhaseKey(m,R){return m.third?'T':String(R-1-m.round);}
+function koCourtsByKey(S,C,key){
+  const n=Math.max(1,S.cfg.courts|0),o=((C.koRoundCourts||{})[key]||[]).filter(c=>c>=1&&c<=n);
+  return o.length?o:courtList(S,C,'k');
+}
+function koCourtsFor(S,C,m,R){return koCourtsByKey(S,C,koPhaseKey(m,R));}
+/* Fases existentes (da primeira à final; 3º lugar por último), com o nº de jogos de cada uma (sem folgas). */
+function koPhases(C){
+  const all=koAll(C);if(!all.length)return[];
+  const R=Math.max(...all.filter(m=>!m.third).map(m=>m.round))+1,out=[];
+  for(let r=0;r<R;r++){
+    const l=all.filter(m=>!m.third&&m.round===r&&!m.bye);
+    if(l.length)out.push({key:String(R-1-r),name:all.find(m=>!m.third&&m.round===r).rname,n:l.length});
+  }
+  if(all.some(m=>m.third&&!m.bye))out.push({key:'T',name:'Disputa de 3º lugar',n:1});
+  return out;
+}
 function autoCourts(S,C){
   const nC=Math.max(1,S.cfg.courts|0),G=(C.groups||[]).length;
   if(!G)return;
@@ -244,9 +264,10 @@ function schedule(S){
       commit(best.it,best.c,best.s);plan.push({it:best.it,court:best.c});
       rem=rem.filter(m=>m!==best.it);
     }
-    const ko=koAll(C).filter(m=>!m.bye).sort((a,b)=>a.round-b.round||(a.third?-1:0)-(b.third?-1:0)||a.idx-b.idx);
+    const kall=koAll(C),KR=kall.length?Math.max(...kall.filter(m=>!m.third).map(m=>m.round))+1:0;
+    const ko=kall.filter(m=>!m.bye).sort((a,b)=>a.round-b.round||(a.third?-1:0)-(b.third?-1:0)||a.idx-b.idx);
     ko.forEach((m,i)=>{
-      const it={...m,C,dur,i,gid:C.id+'/'+m.id,courts:courtList(S,C,'k'),deps:m.feeders.map(f=>C.id+'/'+f)};
+      const it={...m,C,dur,i,gid:C.id+'/'+m.id,courts:koCourtsFor(S,C,m,KR),deps:m.feeders.map(f=>C.id+'/'+f)};
       let best=null;
       for(const c of it.courts){const s=startFor(it,c,false);if(!best||s<best.s)best={c,s};}
       commit(it,best.c,best.s);plan.push({it,court:best.c});
@@ -320,4 +341,4 @@ function derive(S){
   return{info,ko,sched:schedule(S)};
 }
 
-if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,bracketSlots,createBracket,provBracket,koAll,koMatches,courtList,autoCourts,schedule,cmp,derive,autoWO,conflicts,DEFAULT_CFG};}
+if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,bracketSlots,createBracket,provBracket,koAll,koMatches,courtList,koPhaseKey,koCourtsByKey,koCourtsFor,koPhases,autoCourts,schedule,cmp,derive,autoWO,conflicts,DEFAULT_CFG};}
