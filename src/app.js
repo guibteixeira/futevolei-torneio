@@ -284,6 +284,12 @@ const ic=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 const TABS=[['duplas','Duplas'],['grupos','Grupos'],['jogos','Jogos'],['mata','Mata-mata'],['ajustes','Ajustes']];
 function renderSub(){
   const D=ui.D;if(!D)return;
+  /* botão Salvar do cabeçalho: ponto âmbar = gravando na nuvem; vermelho = a nuvem não recebeu a última alteração */
+  const sb=$('#savebtn');
+  if(sb){
+    sb.classList.toggle('pend',!!pt);sb.classList.toggle('err',!!ui.cloudErr&&cloudOn(S));
+    sb.title=ui.savedAt?'Salvar alterações (última gravação às '+new Date(ui.savedAt).toLocaleTimeString('pt-BR')+')':'Salvar alterações';
+  }
   if(ui.tab==='torneios'){$('#title').textContent='Meus torneios';$('#sub').textContent=Sync.signedIn()?'Conta: '+Sync.email():'Neste aparelho';return;}
   $('#title').textContent=S.cfg.name;
   const nt=S.cats.reduce((a,c)=>a+c.teams.length,0);
