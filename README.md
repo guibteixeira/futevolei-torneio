@@ -87,6 +87,10 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
 
 Notas: a senha não fica salva (só o token da sessão); qualquer pessoa com o endereço do site pode criar uma conta (para restringir, desative novos cadastros em *Authentication → Configurações → Ações do usuário*); ao **Pausar** o link ele continua mostrando a última versão publicada; excluir um torneio apaga também a cópia na nuvem e o link; `ver.html?demo` mostra a pré-visualização do torneio aberto no próprio navegador, sem Firebase. Para testar sem conta real há um Firebase falso em `tests/fake-firebase.js`.
 
+## Visual
+
+Identidade “areia e linha de quadra”: fundo de areia, superfícies cor de giz, um azul de ação, âmbar para atenção e verde para o que está concluído, com modo escuro automático. O jogo é mostrado como um **placar**: horário grande e quadra à esquerda, duplas e pontos à direita. As abas mostram **selos de andamento** (duplas cadastradas, jogos pendentes, passos concluídos). A fonte (Archivo) vem do Google Fonts; sem internet o sistema usa a fonte do aparelho e continua funcionando.
+
 ## Estrutura
 
 ```

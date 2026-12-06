@@ -13,7 +13,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let idx=loadIdx();
 let S=loadCur();
-const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null,syncMsg:'',moving:null,cloud:null,cloudErr:false,drawer:false,savedAt:0};
+const ui={tab:'duplas',fcat:'',court:0,pending:false,view:'time',swap:false,sel:null,D:null,syncMsg:'',moving:null,adj:null,cloud:null,cloudErr:false,drawer:false,savedAt:0};
 function loadIdx(){
   try{const o=JSON.parse(lsGet(IDXK)||'null');if(o&&Array.isArray(o.list))return o;}catch(e){}
   const o={cur:'',list:[]};
@@ -89,9 +89,9 @@ function vTeams(D,C){
   h+=`<details class="card"><summary>Importar de planilha (Excel ou CSV)</summary><p class="hint">Arquivo <b>.xlsx</b> ou <b>.csv</b>. Colunas aceitas: <b>Jogador 1</b> e <b>Jogador 2</b> (ou uma coluna <b>Dupla</b> com “João / Pedro”) e, se quiser, uma coluna <b>Categoria</b> — categorias novas são criadas e as existentes recebem as duplas. Sem a coluna Categoria, as duplas entram na categoria atual. Repetidas são ignoradas e você confere tudo antes de confirmar.</p><input id="xfile" type="file" accept=".xlsx,.csv,.txt,text/csv" data-change="file"><div class="row" style="margin-top:10px"><button class="btn ghost sm" data-act="tpl">Baixar modelo (CSV)</button></div></details>`;
   h+=`<section class="card"><h2>Duplas <span class="count">${n}</span></h2>`;
   if(!n)h+=`<div class="empty">Nenhuma dupla cadastrada nesta categoria.</div>`;
-  else h+=`<ol class="teams">`+C.teams.map((t,i)=>`<li class="${t.out?'out':''}"><span class="num">${i+1}</span><span class="nm">${esc(t.name)}${t.out?' <span class="tag">retirada</span>':''}</span>${C.groups?(t.out?`<button class="btn ghost sm" data-act="reinTeam" data-id="${t.id}">Reinscrever</button>`:`<button class="btn ghost sm" data-act="outTeam" data-id="${t.id}">Retirar</button>`):''}<button class="ico" data-act="editTeam" data-id="${t.id}" aria-label="Editar">✎</button><button class="ico" data-act="delTeam" data-id="${t.id}" aria-label="Remover">✕</button></li>`).join('')+`</ol>`+(C.groups?`<p class="hint">“Retirar” é para desistência ou lesão: os jogos que faltam viram W.O. para os adversários e o sorteio é mantido. “✕” remove a dupla e desfaz o sorteio.</p>`:'');
+  else h+=`<ol class="teams">`+C.teams.map((t,i)=>`<li class="${t.out?'out':''}"><span class="num">${i+1}</span><span class="nm">${esc(t.name)}${t.out?' <span class="tag">retirada</span>':''}${C.groups?`<br><button class="clr" data-act="${t.out?'reinTeam':'outTeam'}" data-id="${t.id}">${t.out?'Reinscrever':'Retirar da competição'}</button>`:''}</span><button class="ico" data-act="editTeam" data-id="${t.id}" aria-label="Editar">✎</button><button class="ico" data-act="delTeam" data-id="${t.id}" aria-label="Remover">✕</button></li>`).join('')+`</ol>`+(C.groups?`<p class="hint">“Retirar” é para desistência ou lesão: os jogos que faltam viram W.O. para os adversários e o sorteio é mantido. “✕” remove a dupla e desfaz o sorteio.</p>`:'');
   h+=`</section>`;
-  if(n>=2)h+=`<button class="btn block" data-tab="grupos">Próximo: sortear grupos →</button>`;
+  if(n>=2)h+=`<button class="btn block" data-tab="grupos">Continuar para os grupos</button>`;
   return h;
 }
 function vGroups(D,C){
@@ -100,12 +100,13 @@ function vGroups(D,C){
   let prev;
   if(n<2)prev='Cadastre ao menos 2 duplas.';
   else{
-    prev=`${n} duplas → ${sizes.length} grupo${sizes.length>1?'s':''} (${sizes.join(' / ')} duplas) · `;
-    if(mode==='group')prev+=`${pl.total} classificam`;
-    else if(mode==='best')prev+=`${pl.direct} diretos + ${pl.wild} melhor${pl.wild>1?'es':''} ${C.qualify+1}º colocado${pl.wild>1?'s':''} = ${pl.total}`+(C.target<pl.direct?` (total ajustado: não pode ser menor que os diretos)`:'');
-    else prev+=`${pl.total} melhores do ranking geral`;
-    if(pl.total>=2)prev+=` · chave de ${bs}${bs>pl.total?' ('+(bs-pl.total)+' folga'+(bs-pl.total>1?'s':'')+')':''}`;
-    if(mode!=='overall'&&Math.min(...sizes)<=C.qualify)prev+=` · atenção: há grupo em que todas as duplas se classificam`;
+    prev=`${n} duplas ficam em ${sizes.length} grupo${sizes.length>1?'s':''} (${sizes.join(' / ')} duplas). `;
+    if(mode==='group')prev+=`Classificam ${pl.total}`;
+    else if(mode==='best')prev+=`Classificam ${pl.direct} diretos e ${pl.wild} melhor${pl.wild>1?'es':''} ${C.qualify+1}º colocado${pl.wild>1?'s':''}, ${pl.total} no total`+(C.target<pl.direct?` (o total não pode ser menor que os diretos)`:'');
+    else prev+=`Classificam os ${pl.total} melhores do ranking geral`;
+    if(pl.total>=2)prev+=`; a chave tem ${bs} vagas${bs>pl.total?' e '+(bs-pl.total)+' folga'+(bs-pl.total>1?'s':''):''}`;
+    prev+='.';
+    if(mode!=='overall'&&Math.min(...sizes)<=C.qualify)prev+=' Atenção: há grupo em que todas as duplas se classificam.';
   }
   const hasRes=Object.keys(C.results).length>0;
   const noKO=C.ko===false;
@@ -136,12 +137,17 @@ function matchCard(m,D,opts){
   const wob=side=>dis?'':`<button class="wo" data-act="wo" data-mid="${m.gid}" data-side="${side}" title="Vitória por W.O. (18×0)">W.O.</button>`;
   const row=(side,id,name)=>`<div class="mrow ${m.winner&&m.winner===id?'w':''}"><span class="nm ${id?'':'tbd'}">${esc(name)}</span>${wob(side)}<input class="sc" type="number" inputmode="numeric" min="0" max="99" ${dis} data-side="${side}" value="${r?r[side]:''}" aria-label="Pontos de ${esc(name)}"></div>`;
   const multi=S.cats.length>1&&opts.cat;
-  const head=`<div class="mhead"><span>${multi?esc(m.catName)+' · ':''}${esc(m.tag)}${r&&r.wo?' · <b class="wotag">W.O.</b>':''}</span><span class="when">${opts.edit?'<i>Quadra '+at.court+'</i>':(at?'<b>'+fmt(at.start)+'</b><i>Quadra '+at.court+'</i>':'')}</span></div>`;
-  const pn=S.pins&&S.pins[m.gid];
+  /* cartão-placar: trilho com horário e quadra à esquerda; à direita a fase, as duplas e os pontos */
+  const pn=S.pins&&S.pins[m.gid],adj=!!(opts.edit&&at&&ui.adj===m.gid);
+  /* o dia a dia é só o placar: os controles de horário/quadra ficam atrás do botão "Horário" (abre só neste jogo) */
+  const acts=`${r?`<button class="clr" data-act="clear" data-mid="${m.gid}">limpar placar</button>`:''}${opts.edit&&at?`<button class="clr" data-act="adj" data-gid="${m.gid}" aria-expanded="${adj}">${adj?'Fechar':'Horário'}</button>`:''}`;
+  const head=`<div class="mtag">${multi?'<b>'+esc(m.catName)+'</b>':''}<span>${esc(m.tag)}</span>${r&&r.wo?'<b class="wotag">W.O.</b>':''}<span class="macts">${acts}</span></div>`;
+  const rail=at?`<div class="rail"><b class="mt">${fmt(at.start)}</b><span class="mc">Quadra ${at.court}</span></div>`:'';
+  const mvOther=opts.edit&&ui.moving&&ui.moving!==m.gid?`<button class="btn sm block" data-act="moveTo" data-gid="${m.gid}">Trocar de lugar com este jogo</button>`:'';
   const csel=at?`<select class="csel" data-change="mcourt" data-gid="${m.gid}" aria-label="Quadra">${Array.from({length:Math.max(1,S.cfg.courts|0)},(_,i)=>`<option value="${i+1}" ${at.court===i+1?'selected':''}>Quadra ${i+1}</option>`).join('')}</select>`:'';
-  const mv=ui.moving===m.gid?`<button class="btn sm" data-act="moveFrom" data-gid="${m.gid}">Cancelar troca</button>`:(ui.moving?`<button class="btn sm" data-act="moveTo" data-gid="${m.gid}">Trocar com este</button>`:`<button class="btn ghost sm" data-act="moveFrom" data-gid="${m.gid}" title="Trocar de lugar com outro jogo">Trocar</button>`);
-  const foot=opts.edit&&at?`<div class="mfoot"><input type="time" value="${fmt(at.start)}" data-change="mtime" data-gid="${m.gid}" aria-label="Horário">${csel}<button class="btn ghost sm" data-act="delay" data-gid="${m.gid}" data-start="${at.start}">+5 min</button>${mv}${(S.overrides[m.gid]||pn)?`<button class="btn ghost sm" data-act="unover" data-gid="${m.gid}">↺ auto</button>`:''}${r?`<button class="clr sp" data-act="clear" data-mid="${m.gid}">limpar</button>`:''}</div>`:(r?`<button class="clr" data-act="clear" data-mid="${m.gid}">limpar placar</button>`:'');
-  return`<div class="match ${m.done?'done':''} ${ui.moving===m.gid?'moving':''}" data-mid="${m.gid}">${head}${row('a',m.a,m.aName)}${row('b',m.b,m.bName)}${foot}</div>`;
+  const mv=ui.moving===m.gid?`<button class="btn sm" data-act="moveFrom" data-gid="${m.gid}">Cancelar troca</button>`:`<button class="btn ghost sm" data-act="moveFrom" data-gid="${m.gid}" title="Trocar de lugar com outro jogo">Trocar de lugar</button>`;
+  const foot=adj?`<div class="mfoot"><input type="time" value="${fmt(at.start)}" data-change="mtime" data-gid="${m.gid}" aria-label="Horário">${csel}<button class="btn ghost sm" data-act="delay" data-gid="${m.gid}" data-start="${at.start}">+5 min</button>${mv}${(S.overrides[m.gid]||pn)?`<button class="btn ghost sm" data-act="unover" data-gid="${m.gid}">Voltar ao automático</button>`:''}</div>`:'';
+  return`<div class="match ${m.done?'done':''} ${ui.moving===m.gid?'moving':''}" data-mid="${m.gid}">${rail}<div class="mbody">${head}${row('a',m.a,m.aName)}${row('b',m.b,m.bName)}${mvOther}${foot}</div></div>`;
 }
 function vGames(D){
   if(!S.cats.some(c=>c.groups))return empty('Sorteie os grupos de uma categoria para gerar a agenda.',`<br><button class="btn" data-tab="grupos">Ir para grupos</button>`);
@@ -150,14 +156,13 @@ function vGames(D){
   if(ui.fcat&&!catOf(ui.fcat))ui.fcat='';
   const all=D.sched.list,done=all.filter(x=>D.info[x.gid].done).length;
   const list=all.filter(x=>(!ui.fcat||x.cat===ui.fcat)&&(!ui.court||x.court===ui.court)&&(!ui.pending||!D.info[x.gid].done));
-  let h=`<div class="sum"><span><b>${done}/${all.length}</b> jogos</span><span>Início <b>${fmt(D.sched.start)}</b></span><span>Término previsto <b>${fmt(D.sched.end)}</b></span></div>`;
+  let h=`<div class="sum"><span><b>${done}/${all.length}</b> jogos concluídos</span><span>início <b>${fmt(D.sched.start)}</b></span><span>término previsto <b>${fmt(D.sched.end)}</b></span></div><div class="prog" aria-hidden="true"><i style="width:${all.length?Math.round(done*100/all.length):0}%"></i></div>`;
   const cf=conflicts(D);
   if(cf.length)h+=`<div class="warn"><b>⚠ ${cf.length} conflito${cf.length>1?'s':''} na agenda</b><ul>${cf.slice(0,6).map(c=>`<li>${esc(c.msg)}</li>`).join('')}</ul>${cf.length>6?`<span class="hint">e mais ${cf.length-6}…</span>`:''}<span class="hint">Ajuste o horário, a quadra ou use “Trocar” nos jogos envolvidos.</span></div>`;
   if(ui.moving&&D.info[ui.moving])h+=`<div class="warn info"><b>Trocar de lugar:</b> toque em “Trocar com este” no outro jogo. <button class="btn ghost sm" data-act="moveFrom" data-gid="${ui.moving}">Cancelar</button></div>`;
   if(S.cats.length>1)h+=`<div class="ranges">`+S.cats.filter(c=>D.sched.range[c.id]).map(c=>`<span><b>${esc(c.name)}</b> ${fmt(D.sched.range[c.id].start)}–${fmt(D.sched.range[c.id].end)}</span>`).join('')+`</div>`;
   if(S.cats.length>1)h+=`<div class="chips"><button class="chip ${!ui.fcat?'on':''}" data-act="fcat" data-id="">Todas as categorias</button>`+S.cats.map(c=>`<button class="chip ${ui.fcat===c.id?'on':''}" data-act="fcat" data-id="${c.id}">${esc(c.name)}</button>`).join('')+`</div>`;
-  h+=`<div class="chips"><button class="chip ${ui.court===0?'on':''}" data-act="court" data-n="0">Todas as quadras</button>`+Array.from({length:nC},(_,i)=>`<button class="chip ${ui.court===i+1?'on':''}" data-act="court" data-n="${i+1}">Quadra ${i+1}</button>`).join('')+`</div>`;
-  h+=`<div class="chips"><button class="chip ${ui.view==='time'?'on':''}" data-act="view" data-v="time">Por horário</button><button class="chip ${ui.view==='court'?'on':''}" data-act="view" data-v="court">Por quadra</button><button class="chip ${ui.pending?'on':''}" data-act="pending">Só pendentes</button></div>`;
+  h+=`<div class="chips"><button class="chip ${ui.court===0?'on':''}" data-act="court" data-n="0">Todas as quadras</button>`+Array.from({length:nC},(_,i)=>`<button class="chip ${ui.court===i+1?'on':''}" data-act="court" data-n="${i+1}">Quadra ${i+1}</button>`).join('')+`<span class="sep"></span><button class="chip ${ui.view==='time'?'on':''}" data-act="view" data-v="time">Por horário</button><button class="chip ${ui.view==='court'?'on':''}" data-act="view" data-v="court">Por quadra</button><span class="sep"></span><button class="chip ${ui.pending?'on':''}" data-act="pending">Só pendentes</button></div>`;
   if(!list.length)return h+empty(ui.pending?'Nenhum jogo pendente nesse filtro.':'Nenhum jogo nesse filtro.');
   const card=x=>matchCard(D.info[x.gid],D,{edit:true,cat:true});
   if(ui.view==='time'){
@@ -176,7 +181,7 @@ function vGames(D){
 function koCourtsCard(D,C){
   const nC=Math.max(1,S.cfg.courts|0),sel=courtList(S,C,'k');
   const kl=D.sched.list.filter(x=>x.cat===C.id&&D.info[x.gid].phase==='ko');
-  const range=kl.length?`Mata-mata previsto: <b>${fmt(Math.min(...kl.map(x=>x.start)))}</b> às <b>${fmt(Math.max(...kl.map(x=>x.end)))}</b> · ${kl.length} jogo${kl.length>1?'s':''}`:'';
+  const range=kl.length?`Mata-mata previsto: <b>${fmt(Math.min(...kl.map(x=>x.start)))}</b> às <b>${fmt(Math.max(...kl.map(x=>x.end)))}</b>, ${kl.length} jogo${kl.length>1?'s':''}`:'';
   const cnt=Array.from({length:nC},(_,i)=>`<button class="chip ${sel.length===i+1?'on':''}" data-act="kcount" data-n="${i+1}">${i+1} quadra${i?'s':''}</button>`).join('');
   /* ajuste opcional por fase (ex.: quartas em 4 quadras, semifinal em 2, final em 1); sem ajuste a fase segue o padrão acima */
   const ph=koPhases(C);
@@ -184,7 +189,10 @@ function koCourtsCard(D,C){
     const eff=koCourtsByKey(S,C,p.key),custom=!!((C.koRoundCourts||{})[p.key]||[]).length;
     return`<div class="phase"><div><b>${esc(p.name)}</b> <span class="hint">${p.n} jogo${p.n>1?'s':''}${custom?'':' · padrão'}</span></div><div class="courts" style="margin-top:4px">${Array.from({length:nC},(_,i)=>`<button class="cc ${eff.includes(i+1)?'on':''}" data-act="kphase" data-k="${p.key}" data-c="${i+1}">${i+1}</button>`).join('')}${custom?`<button class="clr" data-act="kphaseReset" data-k="${p.key}">↺ padrão</button>`:''}</div></div>`;
   }).join('')+`</div>`:'';
-  return`<section class="card"><h2>Quadras do mata-mata</h2><p class="hint" style="margin-top:0">Quantas quadras usar (padrão para todas as fases):</p><div class="chips" style="padding-bottom:6px">${cnt}</div><p class="hint" style="margin:0 0 6px">Quais (toque para ligar ou desligar):</p><div class="courts" style="margin-top:0">${courtChips(sel,'kcourt')}</div>${per}${range?`<p class="hint"><b>${range}</b></p>`:''}<p class="hint">Mais quadras terminam o mata-mata mais cedo; as que você deixar de fora ficam livres para as outras categorias.</p></section>`;
+  /* recolhido quando a chave já existe (o que interessa é a chave); aberto enquanto ela não foi gerada */
+  const open=ui.kopen!=null?ui.kopen:!C.bracket;
+  const sum=sel.length+(sel.length>1?' quadras':' quadra')+(kl.length?', '+fmt(Math.min(...kl.map(x=>x.start)))+' às '+fmt(Math.max(...kl.map(x=>x.end))):'');
+  return`<section class="card"><button class="chead" data-act="ktoggle" aria-expanded="${open}"><span>Quadras do mata-mata</span><span class="hint">${sum} ${open?'▴':'▾'}</span></button>${open?`<div class="cbody"><p class="hint" style="margin-top:0">Quantas quadras usar (padrão para todas as fases):</p><div class="chips" style="padding-bottom:6px">${cnt}</div><p class="hint" style="margin:0 0 6px">Quais (toque para ligar ou desligar):</p><div class="courts" style="margin-top:0">${courtChips(sel,'kcourt')}</div>${per}${range?`<p class="hint"><b>${range}</b></p>`:''}<p class="hint">Mais quadras terminam o mata-mata mais cedo; as que você deixar de fora ficam livres para as outras categorias.</p></div>`:''}</section>`;
 }
 function vKO(D,C){
   if(C.ko===false)return empty('Esta categoria não tem mata-mata (só fase de grupos). Para ativar, use “Editar” na barra de categorias.');
@@ -290,16 +298,27 @@ function renderSub(){
     sb.classList.toggle('pend',!!pt);sb.classList.toggle('err',!!ui.cloudErr&&cloudOn(S));
     sb.title=ui.savedAt?'Salvar alterações (última gravação às '+new Date(ui.savedAt).toLocaleTimeString('pt-BR')+')':'Salvar alterações';
   }
-  if(ui.tab==='torneios'){$('#title').textContent='Meus torneios';$('#sub').textContent=Sync.signedIn()?'Conta: '+Sync.email():'Neste aparelho';return;}
+  if(ui.tab==='torneios'){$('#title').textContent='Meus torneios';$('#sub').innerHTML='<span>'+esc(Sync.signedIn()?Sync.email():'neste aparelho')+'</span>';return;}
   $('#title').textContent=S.cfg.name;
   const nt=S.cats.reduce((a,c)=>a+c.teams.length,0);
-  $('#sub').textContent=`${S.cats.length} categoria${S.cats.length>1?'s':''} · ${nt} dupla${nt===1?'':'s'} · ${S.cfg.courts} quadra${S.cfg.courts>1?'s':''}`+(D.sched.end!=null?` · término previsto ${fmt(D.sched.end)}`:'')+(cloudOn(S)?(ui.cloudErr?' · ⚠ sem sincronizar':' · ☁ na nuvem'):'');
+  const chip=(t,c)=>`<span${c?` class="${c}"`:''}>${esc(t)}</span>`;
+  $('#sub').innerHTML=chip(nt+(nt===1?' dupla':' duplas'))+chip(S.cfg.courts+(S.cfg.courts>1?' quadras':' quadra'))+(D.sched.end!=null?chip('termina '+fmt(D.sched.end)):'')+(cloudOn(S)?(ui.cloudErr?chip('sem sincronizar','cl err'):chip('na nuvem','cl')):'');
 }
 function render(){
   const C=cur();S.cur=C.id;
   const D=derive(S);ui.D=D;
   renderSub();
-  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${ui.tab===k?'on':''}">${ic(k)}<span>${l}</span></button>`).join('');
+  /* selos de andamento: duplas cadastradas; ✓ quando o passo está feito; nº de jogos que ainda faltam */
+  const nTeams=S.cats.reduce((a,c)=>a+c.teams.length,0),L=D.sched.list;
+  const pend=L.filter(x=>!D.info[x.gid].done).length,koPend=L.filter(x=>D.info[x.gid].phase==='ko'&&!D.info[x.gid].prov&&!D.info[x.gid].done).length;
+  const BD={
+    duplas:nTeams?[String(nTeams),'']:null,
+    grupos:S.cats.some(c=>c.groups)?['✓','ok']:null,
+    jogos:L.length?(pend?[String(pend),'todo']:['✓','ok']):null,
+    mata:S.cats.some(c=>c.bracket)?(koPend?[String(koPend),'todo']:['✓','ok']):null
+  };
+  const TIP={duplas:'duplas cadastradas',grupos:'grupos sorteados',jogos:pend+' jogos pendentes',mata:koPend+' jogos do mata-mata pendentes'};
+  $('#tabs').innerHTML=TABS.map(([k,l])=>{const b=BD[k];return`<button data-tab="${k}" class="${ui.tab===k?'on':''}">${ic(k)}<span>${l}</span>${b?`<i class="bd ${b[1]}" title="${b[0]==='✓'?'concluído':TIP[k]}">${b[0]}</i>`:''}</button>`;}).join('');
   const v={duplas:vTeams,grupos:vGroups,jogos:vGames,mata:vKO,ajustes:vSettings,torneios:vHome}[ui.tab]||vTeams;
   const scoped=['duplas','grupos','mata'].includes(ui.tab);
   $('#app').innerHTML=(scoped?catBar(C):'')+v(D,C);
@@ -590,6 +609,8 @@ document.addEventListener('click',e=>{
     case'pending':ui.pending=!ui.pending;render();break;
     case'delay':{const gid=el.dataset.gid,p=S.pins&&S.pins[gid],t=fmt(+el.dataset.start+5);if(p&&p.t)p.t=t;else S.overrides[gid]=t;commit();warnConflicts();break;}
     case'unover':{const gid=el.dataset.gid;delete S.overrides[gid];if(S.pins)delete S.pins[gid];commit();break;}
+    case'ktoggle':ui.kopen=!(ui.kopen!=null?ui.kopen:!C.bracket);render();break;
+    case'adj':ui.adj=ui.adj===el.dataset.gid?null:el.dataset.gid;render();break;
     case'moveFrom':ui.moving=ui.moving===el.dataset.gid?null:el.dataset.gid;render();if(ui.moving)toast('Agora toque em “Trocar com este” no outro jogo');break;
     case'moveTo':{
       const a=ui.moving,b=el.dataset.gid,by=ui.D.sched.by;

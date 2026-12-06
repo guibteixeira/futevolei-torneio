@@ -19,7 +19,11 @@ async function api(p){
 function setState(S,at){v.S=migrate(S);v.D=derive(v.S);v.at=at;v.err='';}
 async function tick(){
   try{
-    if(DEMO){const raw=localStorage.getItem('futevolei-torneio-v1');if(!raw)throw new Error('Nenhum torneio salvo neste navegador');const at=raw.length;if(at!==v.at)setState(JSON.parse(raw),at);}
+    if(DEMO){
+      /* pré-visualização: usa o torneio aberto neste navegador (índice futevolei-idx → futevolei-t-<id>) */
+      let raw=null;try{const ix=JSON.parse(localStorage.getItem('futevolei-idx')||'null');if(ix&&ix.cur)raw=localStorage.getItem('futevolei-t-'+ix.cur);}catch(e){}
+      if(!raw)raw=localStorage.getItem('futevolei-torneio-v1');
+      if(!raw)throw new Error('Nenhum torneio salvo neste navegador');const at=raw.length;if(at!==v.at)setState(JSON.parse(raw),at);}
     else{
       if(!TID||!FIREBASE.databaseURL)throw new Error('Link inválido');
       const at=await api('/at');
@@ -38,7 +42,8 @@ function mcard(m){
   const at=v.D.sched.by[m.gid],r=m.result;
   const row=(id,name,pts)=>`<div class="mrow ${m.winner&&m.winner===id?'w':''}"><span class="nm ${id?'':'tbd'}">${esc(name)}</span><span class="pt">${r?pts:''}</span></div>`;
   const multi=cats().length>1;
-  return`<div class="match ${m.done?'done':''}"><div class="mhead"><span>${multi?esc(m.catName)+' · ':''}${esc(m.tag)}${r&&r.wo?' · <b class="wotag">W.O.</b>':''}</span><span class="when">${at?'<b>'+fmt(at.start)+'</b><i>Quadra '+at.court+'</i>':''}</span></div>${row(m.a,m.aName,r&&r.a)}${row(m.b,m.bName,r&&r.b)}</div>`;
+  const rail=at?`<div class="rail"><b class="mt">${fmt(at.start)}</b><span class="mc">Quadra ${at.court}</span></div>`:'';
+  return`<div class="match ${m.done?'done':''}">${rail}<div class="mbody"><div class="mtag">${multi?'<b>'+esc(m.catName)+'</b>':''}<span>${esc(m.tag)}</span>${r&&r.wo?'<b class="wotag">W.O.</b>':''}</div>${row(m.a,m.aName,r&&r.a)}${row(m.b,m.bName,r&&r.b)}</div></div>`;
 }
 function bJogos(){
   const D=v.D,nC=Math.max(1,v.S.cfg.courts|0),all=D.sched.list;
@@ -48,11 +53,10 @@ function bJogos(){
     const m=D.info[x.gid];
     return(!v.cat||x.cat===v.cat)&&(!v.court||x.court===v.court)&&(!v.pending||!m.done)&&(!q||norm(m.aName).includes(q)||norm(m.bName).includes(q));
   });
-  let h=`<div class="sum"><span><b>${done}/${all.length}</b> jogos</span><span>Início <b>${fmt(D.sched.start)}</b></span><span>Término previsto <b>${fmt(D.sched.end)}</b></span></div>`;
+  let h=`<div class="sum"><span><b>${done}/${all.length}</b> jogos concluídos</span><span>início <b>${fmt(D.sched.start)}</b></span><span>término previsto <b>${fmt(D.sched.end)}</b></span></div><div class="prog" aria-hidden="true"><i style="width:${Math.round(done*100/all.length)}%"></i></div>`;
   h+=`<div id="chips">`;
   if(cats().length>1)h+=chipRow([['','Todas as categorias'],...cats().map(c=>[c.id,c.name])],'cat',v.cat);
-  h+=chipRow([[0,'Todas as quadras'],...Array.from({length:nC},(_,i)=>[i+1,'Quadra '+(i+1)])],'court',v.court);
-  h+=`<div class="chips"><button class="chip ${v.pending?'on':''}" data-a="pending">Só pendentes</button></div></div>`;
+  h+=`<div class="chips">`+[[0,'Todas as quadras'],...Array.from({length:nC},(_,i)=>[i+1,'Quadra '+(i+1)])].map(([k,l])=>`<button class="chip ${String(v.court)===String(k)?'on':''}" data-a="court" data-k="${k}">${l}</button>`).join('')+`<span class="sep"></span><button class="chip ${v.pending?'on':''}" data-a="pending">Só pendentes</button></div></div>`;
   if(!list.length)return h+`<div class="card empty">Nenhum jogo encontrado.</div>`;
   const groups=[];list.forEach(x=>{const g=groups[groups.length-1];if(g&&g.t===x.start)g.items.push(x);else groups.push({t:x.start,items:[x]});});
   h+=groups.map(g=>`<section class="tg"><h3>${fmt(g.t)}</h3><div class="mgrid">${g.items.map(x=>mcard(D.info[x.gid])).join('')}</div></section>`).join('');
@@ -90,9 +94,9 @@ function bMata(){
 }
 function render(){
   const sub=$('#sub');
-  if(!v.S){sub.textContent=v.err||'Carregando…';$('#body').innerHTML=v.err?`<div class="card empty">${esc(v.err)}</div>`:'';$('#tabs').innerHTML='';return;}
+  if(!v.S){sub.innerHTML='<span>'+esc(v.err||'Carregando…')+'</span>';$('#body').innerHTML=v.err?`<div class="card empty">${esc(v.err)}</div>`:'';$('#tabs').innerHTML='';return;}
   $('#title').textContent=v.S.cfg.name;document.title=v.S.cfg.name;
-  sub.textContent=(DEMO?'Pré-visualização deste navegador':'Atualizado às '+hhmm(v.at))+(v.fail?' · sem conexão, tentando de novo…':' · atualiza sozinho');
+  sub.innerHTML='<span>'+(DEMO?'pré-visualização deste navegador':'atualizado às '+hhmm(v.at))+'</span>'+(v.fail?'<span class="cl err">sem conexão, tentando de novo</span>':'<span class="cl">atualiza sozinho</span>');
   $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${v.tab===k?'on':''}">${ic(k)}<span>${l}</span></button>`).join('');
   $('#q').style.display=v.tab==='jogos'?'':'none';
   $('#body').innerHTML={jogos:bJogos,grupos:bGrupos,mata:bMata}[v.tab]();
