@@ -132,4 +132,14 @@ for(const [courts,n1,n2,n3] of [[1,6,5,4],[2,9,7,8],[4,16,12,6],[3,10,10,10]]){
  assert.strictEqual(A.migrate(JSON.parse(JSON.stringify({...S,cats:S.cats.map(({ko,...r})=>r)}))).cats[0].ko,true,'estado antigo sem o campo = com mata-mata');
  console.log('sem mata-mata ok');
 }
+// 10) mais quadras no mata-mata antecipam os jogos (e a escolha vale mesmo antes de a chave existir)
+{const S=A.newState();S.cfg.courts=4;S.cfg.gap=0;S.cfg.rest=0;
+ const c1=S.cats[0];for(let i=1;i<=16;i++)c1.teams.push({id:'t'+i,name:'M'+i});c1.nextId=17;c1.groupSize=4;c1.qualify=2;   // 8 classificados
+ A.drawGroups(c1,rnd);A.autoCourts(S,c1);
+ const koEnd=n=>{c1.koCourts=Array.from({length:n},(_,i)=>i+1);const D=check(S,'ko em '+n);const k=D.sched.list.filter(x=>D.info[x.gid].phase==='ko');
+   assert.strictEqual(k.length,8);assert(k.every(x=>x.court<=n),'só usa as quadras escolhidas');return Math.max(...k.map(x=>x.end));};
+ const e1=koEnd(1),e2=koEnd(2),e4=koEnd(4);
+ assert(e1>e2&&e2>=e4,'mais quadras terminam antes: '+[e1,e2,e4].map(A.fmt).join(' > '));
+ console.log('quadras do mata-mata: 1 quadra termina',A.fmt(e1),'| 2 quadras',A.fmt(e2),'| 4 quadras',A.fmt(e4));
+}
 console.log('TODOS OS TESTES OK');

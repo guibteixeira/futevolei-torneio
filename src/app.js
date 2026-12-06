@@ -172,18 +172,26 @@ function vGames(D){
   h+=`<p class="legend"><b>Ordem manual:</b> mude o horário de um jogo (mais tarde ou mais cedo), a quadra, ou use “Trocar” para inverter dois jogos de lugar. Atrasos (e +5 min) deslocam sozinhos os jogos que dependem dele; um horário mais cedo fica fixo exatamente onde você pôs, e o aviso de conflitos mostra se algum atleta, quadra ou fase ficou em choque. “↺ auto” devolve o jogo ao cálculo automático. Para corrigir um placar digitado errado, basta alterar os números (ou usar “limpar”).</p>`;
   return h;
 }
+/* Quantas (e quais) quadras o mata-mata usa. Mais quadras antecipam os jogos; as que ficam de fora liberam espaço para outras categorias. */
+function koCourtsCard(D,C){
+  const nC=Math.max(1,S.cfg.courts|0),sel=courtList(S,C,'k');
+  const kl=D.sched.list.filter(x=>x.cat===C.id&&D.info[x.gid].phase==='ko');
+  const range=kl.length?`Mata-mata previsto: <b>${fmt(Math.min(...kl.map(x=>x.start)))}</b> às <b>${fmt(Math.max(...kl.map(x=>x.end)))}</b> · ${kl.length} jogo${kl.length>1?'s':''}`:'';
+  const cnt=Array.from({length:nC},(_,i)=>`<button class="chip ${sel.length===i+1?'on':''}" data-act="kcount" data-n="${i+1}">${i+1} quadra${i?'s':''}</button>`).join('');
+  return`<section class="card"><h2>Quadras do mata-mata</h2><p class="hint" style="margin-top:0">Quantas quadras usar:</p><div class="chips" style="padding-bottom:6px">${cnt}</div><p class="hint" style="margin:0 0 6px">Quais (toque para ligar ou desligar):</p><div class="courts" style="margin-top:0">${courtChips(sel,'kcourt')}</div>${range?`<p class="hint"><b>${range}</b></p>`:''}<p class="hint">Mais quadras terminam o mata-mata mais cedo; as que você deixar de fora ficam livres para as outras categorias.</p></section>`;
+}
 function vKO(D,C){
   if(C.ko===false)return empty('Esta categoria não tem mata-mata (só fase de grupos). Para ativar, use “Editar” na barra de categorias.');
   if(!C.groups)return empty('Sorteie os grupos desta categoria primeiro.',`<br><button class="btn" data-tab="grupos">Ir para grupos</button>`);
   const gm=groupMatches(C),gd=gm.filter(m=>C.results[m.id]).length,done=groupsDone(C);
-  const courtsCard=`<section class="card"><h2>Quadras do mata-mata</h2><div class="courts" style="margin-top:0">${courtChips(courtList(S,C,'k'),'kcourt')}</div></section>`;
+  const courtsCard=koCourtsCard(D,C);
   if(!C.bracket){
     const q=qualified(C);
-    let h=`<section class="card"><h2>Chaveamento</h2><p class="hint">Fase de grupos: <b>${gd}/${gm.length}</b> jogos concluídos.</p>`;
+    let h=courtsCard+`<section class="card"><h2>Chaveamento</h2><p class="hint">Fase de grupos: <b>${gd}/${gm.length}</b> jogos concluídos.</p>`;
     h+=`<label class="chk"><input type="checkbox" ${C.third?'checked':''} data-change="cat" data-k="third"> Disputa de 3º lugar</label>`;
     h+=`<button class="btn block" data-act="makeBracket" ${done?'':'disabled'}>Gerar mata-mata</button>`;
     if(!done)h+=`<p class="hint">Disponível quando todos os jogos dos grupos tiverem placar.</p>`;
-    h+=`</section>`+courtsCard;
+    h+=`</section>`;
     if(done)h+=`<section class="card"><h2>Classificados <span class="count">${q.length}</span></h2><ol class="q-list">${q.map(x=>`<li>${esc(x.name)} <span class="hint">· ${x.pos}º do Grupo ${esc(C.groups[x.group].name)}${x.wild?' (melhor '+x.pos+'º)':''}${C.qualMode==='overall'?' (ranking geral)':''}</span></li>`).join('')}</ol></section>`;
     return h;
   }
@@ -192,7 +200,7 @@ function vKO(D,C){
   const tm=teamMap(C),nm=id=>id&&tm[id]?tm[id].name:'';
   let h='';
   if(fin&&fin.winner)h+=`<div class="champ"><small>Campeões · ${esc(C.name)}</small><b>${esc(nm(fin.winner))}</b><small>Vice: ${esc(nm(fin.loser))}${thr&&thr.winner?' · 3º: '+esc(nm(thr.winner)):''}</small></div>`;
-  h+=`<div class="rounds">`;
+  h+=courtsCard+`<div class="rounds">`;
   for(let r=0;r<R;r++){
     const list=ko.filter(m=>m.round===r&&!m.third);
     h+=`<div class="round"><h3>${esc(list[0].rname)}</h3>`+list.map(m=>{
@@ -202,7 +210,7 @@ function vKO(D,C){
     if(r===R-1&&thr)h+=`<h3>Disputa de 3º lugar</h3>`+matchCard(D.info[C.id+'/'+thr.id],D);
     h+=`</div>`;
   }
-  h+=`</div>`+courtsCard;
+  h+=`</div>`;
   h+=`<div><button class="btn ghost sm" data-act="resetBracket">Refazer chaveamento</button></div>`;
   return h;
 }
@@ -549,6 +557,10 @@ document.addEventListener('click',e=>{
       ga[0].teams[ga[1]]=id;gb[0].teams[gb[1]]=ui.sel;ui.sel=null;commit();break;}
     case'autoCourts':autoCourts(S,C);commit();toast('Grupos divididos pelas quadras');break;
     case'gcourt':{const g=+el.dataset.g,c=+el.dataset.c,cur2=new Set(courtList(S,C,'g',g));if(cur2.has(c)){if(cur2.size>1)cur2.delete(c);else return toast('Mantenha ao menos uma quadra');}else cur2.add(c);C.groupCourts[g]=[...cur2].sort((x,y)=>x-y);commit();break;}
+    case'kcount':{
+      const n=+el.dataset.n,l=courtList(S,C,'k').slice(0,n);                 // reduzindo, mantém as primeiras escolhidas
+      for(let c=1;l.length<n&&c<=(S.cfg.courts|0);c++)if(!l.includes(c))l.push(c);   // aumentando, acrescenta as de menor número
+      C.koCourts=l.sort((x,y)=>x-y);commit();break;}
     case'kcourt':{const c=+el.dataset.c,cur2=new Set(courtList(S,C,'k'));if(cur2.has(c)){if(cur2.size>1)cur2.delete(c);else return toast('Mantenha ao menos uma quadra');}else cur2.add(c);C.koCourts=[...cur2].sort((x,y)=>x-y);commit();break;}
     case'fcat':ui.fcat=id||'';render();break;
     case'court':ui.court=+el.dataset.n;render();break;
