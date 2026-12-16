@@ -72,6 +72,15 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
             ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['at','name','data']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length < 1000000",
             "$other": {
               ".validate": false
+            },
+            "at": {
+              ".validate": true
+            },
+            "name": {
+              ".validate": true
+            },
+            "data": {
+              ".validate": true
             }
           }
         },
@@ -80,6 +89,12 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
             ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['at','name']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120",
             "$other": {
               ".validate": false
+            },
+            "at": {
+              ".validate": true
+            },
+            "name": {
+              ".validate": true
             }
           }
         },
@@ -95,11 +110,24 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
         ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['owner','at','name','data']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length < 1000000",
         "$other": {
           ".validate": false
+        },
+        "owner": {
+          ".validate": true
+        },
+        "at": {
+          ".validate": true
+        },
+        "name": {
+          ".validate": true
+        },
+        "data": {
+          ".validate": true
         }
       }
     }
   }
 }
+```
 ```
 
 5. **Configurações do projeto (engrenagem) → Geral → Seus apps → `</>` Web**: registre um app e copie a `apiKey`. Preencha `src/config.js` com `apiKey` e `databaseURL`. (São identificadores públicos, não segredos.)
