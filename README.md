@@ -42,18 +42,19 @@ npm test       # testes da lógica (Node 18+)
 
 Sem configurar nada, o sistema funciona **offline** e guarda tudo neste aparelho — já com **vários torneios** (botão **Torneios** no topo: abrir, criar, duplicar e excluir). Para não perder dados e acessar de qualquer aparelho, ative a nuvem:
 
-- **Conta própria**: cadastro (e-mail e senha), login e “esqueci a senha” dentro do app. Cada usuário vê e cria apenas os **seus** torneios, salvos na nuvem **a cada alteração**.
+- **Conta própria**: cadastro (e-mail e senha), **login com o Google**, **confirmação de e-mail**, “esqueci a senha” e troca de senha dentro do app. O cadastro envia um e-mail com um link de confirmação; **enquanto o e-mail não for confirmado, os torneios ficam só neste aparelho** (as regras do banco só aceitam gravações de e-mail confirmado). Contas do Google já vêm confirmadas. Cada usuário vê e cria apenas os **seus** torneios, salvos na nuvem **a cada alteração**.
 - **Menu lateral** (botão ☰ no topo): e-mail da conta, **alterar senha** (pede a senha atual), e-mail de redefinição, **sair da conta**, meus torneios, atalhos de salvar e cópia de segurança e **excluir minha conta** (apaga a conta e tudo o que está na nuvem, inclusive os links dos atletas; as cópias deste aparelho continuam, sem conta).
 - **Salvar alterações**: o botão **Salvar** fica fixo no cabeçalho, em **todas as abas** (Duplas, Grupos, Jogos, Mata-mata, Ajustes…). Ele grava na hora, neste aparelho e na nuvem, aplica o campo que ainda está sendo editado e avisa o resultado. Um ponto âmbar indica que a nuvem ainda está recebendo a alteração e um ponto vermelho que ela não conseguiu sincronizar; passando o mouse (ou tocando e segurando) aparece a hora da última gravação. Fora isso, tudo é salvo sozinho a cada mudança.
 - **Torneios deste aparelho** (sem conta) podem ser enviados à nuvem depois, com “Salvar na nuvem”. Ao entrar em outro aparelho, os torneios da conta aparecem como “só na nuvem” e podem ser baixados. Se outro aparelho editou o torneio depois, o app avisa e pergunta qual versão usar.
 - **Link ao vivo para os atletas** (somente leitura): em **Ajustes → Link ao vivo**. A página `ver.html?t=<código>` mostra jogos (com horário e quadra), grupos e mata-mata e se atualiza sozinha. O código é aleatório e a lista de torneios não é pública.
+- **Compartilhar o link**: no mesmo cartão há o **QR code** do link, **Copiar link**, **Enviar no WhatsApp** (já com a mensagem pronta), **Compartilhar** (menu nativo do celular, quando existe) e **Imprimir cartaz com QR** (uma folha com o nome do torneio e o QR, para colar no ginásio). Quem abre o link **não precisa de conta nem de login**.
 - **Cópia em arquivo**: Ajustes → Cópia de segurança → *Baixar arquivo (.json)* / *Restaurar de arquivo*.
 
 Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita por quem instala o sistema:
 
 1. Em [console.firebase.google.com](https://console.firebase.google.com) crie um projeto (pode desativar o Analytics).
 2. **Build → Realtime Database → Criar banco de dados** (modo bloqueado). Copie a URL do banco (`https://…firebasedatabase.app` ou `…firebaseio.com`).
-3. **Build → Authentication → Começar → Método de login → E-mail/senha → Ativar**. Não precisa criar usuários: o cadastro é feito pelo próprio app.
+3. **Build → Authentication → Começar → Método de login → E-mail/senha → Ativar**. Não precisa criar usuários: o cadastro é feito pelo próprio app. Para o **login com o Google**, ative também **Google** (escolha o e-mail de suporte do projeto) e, em **Configurações → Domínios autorizados**, adicione o endereço onde o site fica publicado (ex.: `seu-usuario.github.io`; `localhost` já vem autorizado). Em **Modelos**, vale trocar o idioma dos e-mails de confirmação e de redefinição de senha para Português (Brasil).
 4. **Realtime Database → Regras**, cole e **Publicar**. Cada pessoa só lê/escreve a própria área; o link público é leitura para todos e escrita só do dono:
 
 ```json
@@ -62,7 +63,7 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
     "usuarios": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid",
         "torneios": {
           "$id": { ".validate": "newData.hasChildren(['at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000" }
         },
@@ -74,7 +75,7 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
     "torneios": {
       "$id": {
         ".read": true,
-        ".write": "auth != null && ((newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)) || (!newData.exists() && (!data.exists() || data.child('owner').val() === auth.uid)))",
+        ".write": "auth != null && auth.token.email_verified === true && ((newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)) || (!newData.exists() && (!data.exists() || data.child('owner').val() === auth.uid)))",
         ".validate": "newData.hasChildren(['owner','at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000"
       }
     }
@@ -85,7 +86,7 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
 5. **Configurações do projeto (engrenagem) → Geral → Seus apps → `</>` Web**: registre um app e copie a `apiKey`. Preencha `src/config.js` com `apiKey` e `databaseURL`. (São identificadores públicos, não segredos.)
 6. Publique o site (GitHub Pages abaixo). No app: **Torneios → Criar conta**.
 
-Notas: a senha não fica salva (só o token da sessão); qualquer pessoa com o endereço do site pode criar uma conta (para restringir, desative novos cadastros em *Authentication → Configurações → Ações do usuário*); ao **Pausar** o link ele continua mostrando a última versão publicada; excluir um torneio apaga também a cópia na nuvem e o link; `ver.html?demo` mostra a pré-visualização do torneio aberto no próprio navegador, sem Firebase. Para testar sem conta real há um Firebase falso em `tests/fake-firebase.js`.
+Notas: as regras exigem `auth.token.email_verified === true` em toda gravação, então uma conta só grava na nuvem depois de confirmar o e-mail (o app mostra o aviso e o botão “Já confirmei”); a senha não fica salva (só o token da sessão); qualquer pessoa com o endereço do site pode criar uma conta (para restringir, desative novos cadastros em *Authentication → Configurações → Ações do usuário*); ao **Pausar** o link ele continua mostrando a última versão publicada; excluir um torneio apaga também a cópia na nuvem e o link; `ver.html?demo` mostra a pré-visualização do torneio aberto no próprio navegador, sem Firebase. Para testar sem conta real há um Firebase falso em `tests/fake-firebase.js`.
 
 ## Visual
 

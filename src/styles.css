@@ -223,3 +223,26 @@ body.noscroll{overflow:hidden}
 .chead>span:first-child{white-space:nowrap}
 .chead .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top{border-bottom:1px solid rgba(255,255,255,.1)}
+
+/* ---------- QR code e cartaz do link dos atletas ---------- */
+a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.qrbox{display:flex;gap:14px;align-items:center;margin:12px 0}
+.qr{flex:none;width:136px;height:136px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff}
+.qr svg{display:block;width:100%;height:100%}
+#poster{display:none}
+@media print{
+  body.printing>*:not(#poster){display:none!important}
+  body.printing{background:#fff}
+  body.printing #poster{display:block;color:#000;font-family:"Archivo",system-ui,sans-serif;text-align:center;padding:20mm 12mm}
+  #poster h1{font-size:44pt;font-weight:800;font-stretch:78%;line-height:1.05;margin:0 0 6mm}
+  #poster .pt1{font-size:18pt;margin:0 0 10mm}
+  #poster .pqr{width:130mm;height:130mm;margin:0 auto 8mm}
+  #poster .pqr svg{display:block;width:100%;height:100%}
+  #poster .pt2{font-size:16pt;margin:0 0 8mm}
+  #poster .purl{font-size:11pt;word-break:break-all;color:#333}
+}
+
+/* ---------- confirmação de e-mail e login com Google ---------- */
+.verify{border:1px solid var(--line);border-left:5px solid var(--sunf);background:var(--card);border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.or{display:flex;align-items:center;gap:10px;margin:14px 0 10px;color:var(--muted);font-size:13px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}

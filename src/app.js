@@ -22,7 +22,7 @@ function loadIdx(){
 }
 function readT(id){try{const raw=lsGet(TK(id));if(raw){const s=migrate(JSON.parse(raw));s.id=id;return s;}}catch(e){}return null;}
 function blankT(name){
-  const s=newState();s.id=newId();s.owner=Sync.uid();if(name)s.cfg.name=name;
+  const s=newState();s.id=newId();s.owner=Sync.canSync()?Sync.uid():'';if(name)s.cfg.name=name;
   lsSet(TK(s.id),JSON.stringify(s));idx.list.push(metaOf(s));idx.cur=s.id;lsSet(IDXK,JSON.stringify(idx));
   return s;
 }
@@ -41,7 +41,7 @@ function save(){
 }
 /* ---------- nuvem: salva a cada alteração (e, se ativado, atualiza o link ao vivo dos atletas) ---------- */
 let pt=null;
-const cloudOn=s=>!!(s&&s.owner&&Sync.signedIn()&&s.owner===Sync.uid());
+const cloudOn=s=>!!(s&&s.owner&&Sync.canSync()&&s.owner===Sync.uid());   // só com e-mail confirmado
 function setSt(t){ui.syncMsg=t;document.querySelectorAll('.syncst').forEach(el=>{el.textContent=t;});renderSub();}
 function schedulePush(s){
   if(!cloudOn(s))return;
@@ -228,15 +228,21 @@ function vKO(D,C){
   h+=`<div><button class="btn ghost sm" data-act="resetBracket">Refazer chaveamento</button></div>`;
   return h;
 }
+/* aviso mostrado enquanto o e-mail da conta não foi confirmado (as regras do banco só aceitam gravações de e-mail confirmado) */
+function verifyBanner(){
+  if(!Sync.signedIn()||Sync.canSync())return'';
+  return`<div class="verify"><b>Confirme seu e-mail</b><p class="hint" style="margin:4px 0 8px">Enviamos um link para ${esc(Sync.email())}. Abra o e-mail, toque no link e volte aqui. Até lá, seus torneios ficam só neste aparelho.</p><div class="row"><button class="btn sm" data-act="verCheck">Já confirmei</button><button class="btn ghost sm" data-act="verResend">Reenviar e-mail</button></div></div>`;
+}
 function vLive(){
   let b;
   if(!Sync.configured())b=`<p class="hint">Recurso desligado. Para os atletas acompanharem por um link, configure o Firebase em <b>src/config.js</b> (passo a passo no README, seção “Conta e nuvem”).</p>`;
   else if(!Sync.signedIn())b=`<p class="hint">O link ao vivo exige uma conta. Toque em “Torneios” no topo da tela e entre ou crie a sua.</p><button class="btn" data-act="home">Ir para Torneios</button>`;
+  else if(!Sync.canSync())b=verifyBanner()+`<p class="hint">O link ao vivo precisa de uma conta com e-mail confirmado.</p>`;
   else if(!cloudOn(S))b=`<p class="hint">Este torneio está salvo só neste aparelho. Salve-o na nuvem para poder ativar o link ao vivo.</p><button class="btn" data-act="tCloud" data-id="${S.id}">Salvar este torneio na nuvem</button>`;
   else if(!(S.pub&&S.pub.on))b=`<p class="hint">Ao ativar, cada alteração é publicada e os atletas veem tudo em tempo real, sem poder editar.${S.pub?' O link continua o mesmo de antes.':''}</p><button class="btn" data-act="liveOn">Ativar link ao vivo</button>`;
   else{
     const u=liveUrl();
-    b=`<p class="hint">Envie este link aos atletas (somente leitura):</p><input id="lurl" readonly value="${esc(u)}" onfocus="this.select()"><p class="hint syncst">${esc(ui.syncMsg)}</p>${location.protocol==='file:'?'<p class="hint"><b>Atenção:</b> abra o sistema por um endereço http(s) (veja o README) para o link funcionar nos outros aparelhos.</p>':''}<div class="row"><button class="btn" data-act="liveCopy">Copiar link</button><button class="btn ghost" data-act="liveNow">Publicar agora</button><button class="btn ghost" data-act="liveOff">Pausar</button></div>`;
+    b=`<p class="hint">Envie este link aos atletas. Eles acompanham jogos, grupos e mata-mata sem criar conta e sem login, e não conseguem editar nada:</p><input id="lurl" readonly value="${esc(u)}" onfocus="this.select()"><div class="qrbox"><div class="qr">${qrSvg(u)}</div><div><p class="hint" style="margin-top:0"><b>QR code do link</b></p><p class="hint">Aponte a câmera do celular para abrir o acompanhamento. Imprima o cartaz e cole no ginásio.</p></div></div><p class="hint syncst">${esc(ui.syncMsg)}</p>${location.protocol==='file:'?'<p class="hint"><b>Atenção:</b> abra o sistema por um endereço http(s) (veja o README) para o link funcionar nos outros aparelhos.</p>':''}<div class="row"><button class="btn" data-act="liveCopy">Copiar link</button><a class="btn ghost" href="${esc(whatsappUrl(S.cfg.name,u))}" target="_blank" rel="noopener">Enviar no WhatsApp</a>${typeof navigator.share==='function'?'<button class="btn ghost" data-act="liveShare">Compartilhar</button>':''}</div><div class="row" style="margin-top:8px"><button class="btn ghost sm" data-act="poster">Imprimir cartaz com QR</button><button class="btn ghost sm" data-act="liveNow">Publicar agora</button><button class="btn ghost sm" data-act="liveOff">Pausar o link</button></div>`;
   }
   return`<section class="card"><h2>Link ao vivo para os atletas</h2>${b}</section>`;
 }
@@ -248,7 +254,7 @@ function drawerHTML(){
   h+=`<div class="dsec"><div class="dlabel">Conta</div>`;
   if(!cfgd)h+=`<p class="hint" style="margin-top:0">Contas e nuvem não estão ativadas neste site; os torneios ficam só neste aparelho.</p>`;
   else if(!sin)h+=`<p class="hint" style="margin-top:0">Você não está conectado. Entre para guardar seus torneios na nuvem.</p>`+row('home','Entrar ou criar conta');
-  else h+=`<div class="duser"><span class="avatar">${esc(Sync.email().charAt(0).toUpperCase())}</span><div class="nm"><b>${esc(Sync.email())}</b><br><span class="hint">${ui.cloudErr?'⚠ sem sincronizar':'☁ conectado'}</span></div></div>`+row('pwOpen','Alterar senha')+row('authReset2','Enviar e-mail de redefinição de senha')+row('authLogout','Sair da conta');
+  else h+=`<div class="duser"><span class="avatar">${esc(Sync.email().charAt(0).toUpperCase())}</span><div class="nm"><b>${esc(Sync.email())}</b><br><span class="hint">${!Sync.canSync()?'e-mail não confirmado':(ui.cloudErr?'⚠ sem sincronizar':'☁ conectado')}</span></div></div>`+verifyBanner()+row('pwOpen','Alterar senha')+row('authReset2','Enviar e-mail de redefinição de senha')+row('authLogout','Sair da conta');
   h+=`</div><div class="dsec"><div class="dlabel">Torneios</div>`+row('home','Meus torneios')+row('tNew','+ Novo torneio')+`</div>`;
   h+=`<div class="dsec"><div class="dlabel">Torneio atual</div><p class="hint" style="margin-top:0"><b>${esc(S.cfg.name)}</b></p>`+row('goSettings','Ajustes e link ao vivo')+row('saveNow','Salvar alterações agora')+row('bkdl','Baixar cópia de segurança (.json)')+`</div>`;
   if(cfgd&&sin)h+=`<div class="dsec"><div class="dlabel">Zona de perigo</div>`+row('delAcc','Excluir minha conta','danger')+`</div>`;
@@ -262,15 +268,15 @@ function vHome(){
   const sin=Sync.signedIn();
   let acc;
   if(!Sync.configured())acc=`<p class="hint" style="margin-top:0">Os torneios ficam salvos <b>só neste aparelho</b>. Para guardá-los na nuvem, acessar de qualquer lugar e não perder nada, configure o Firebase (README, seção “Conta e nuvem”).</p>`;
-  else if(!sin)acc=`<p class="hint" style="margin-top:0">Entre ou crie uma conta para guardar seus torneios na nuvem e acessá-los de qualquer aparelho. A senha não fica salva no aparelho.</p><div class="two"><label>E-mail<input id="aem" type="email" autocomplete="username"></label><label>Senha<input id="apw" type="password" autocomplete="current-password"></label></div><div class="row" style="margin-top:10px"><button class="btn" data-act="authLogin">Entrar</button><button class="btn ghost" data-act="authSignup">Criar conta</button><button class="btn ghost sm" data-act="authReset">Esqueci a senha</button></div>`;
-  else acc=`<p class="hint" style="margin-top:0">Conectado como <b>${esc(Sync.email())}</b>. Seus torneios são salvos na nuvem a cada alteração.</p><p class="hint syncst">${esc(ui.syncMsg)}</p><div class="row"><button class="btn ghost sm" data-act="authLogout">Sair da conta</button></div>`;
+  else if(!sin)acc=`<p class="hint" style="margin-top:0">Entre ou crie uma conta para guardar seus torneios na nuvem e acessá-los de qualquer aparelho. A senha não fica salva no aparelho.</p><div class="two"><label>E-mail<input id="aem" type="email" autocomplete="username"></label><label>Senha<input id="apw" type="password" autocomplete="current-password"></label></div><div class="row" style="margin-top:10px"><button class="btn" data-act="authLogin">Entrar</button><button class="btn ghost" data-act="authSignup">Criar conta</button><button class="btn ghost sm" data-act="authReset">Esqueci a senha</button></div>${FIREBASE.authDomain?`<div class="or"><span>ou</span></div><button class="btn ghost block" style="margin-top:0" data-act="authGoogle">Entrar com o Google</button>`:''}`;
+  else acc=`${verifyBanner()}<p class="hint" style="margin-top:0">Conectado como <b>${esc(Sync.email())}</b>. ${Sync.canSync()?'Seus torneios são salvos na nuvem a cada alteração.':'Enquanto o e-mail não for confirmado, os torneios ficam só neste aparelho.'}</p><p class="hint syncst">${esc(ui.syncMsg)}</p><div class="row"><button class="btn ghost sm" data-act="authLogout">Sair da conta</button></div>`;
   const list=idx.list.filter(visible).slice().sort((a,b)=>(b.at||0)-(a.at||0));
   const have=new Set(idx.list.map(m=>m.id)),cloudOnly=(ui.cloud||[]).filter(x=>!have.has(x.id));
   let rows=list.map(m=>{
     const isCur=m.id===S.id,r=(ui.cloud||[]).find(x=>x.id===m.id);
-    const tag=m.owner?'<span class="tag">☁ na nuvem</span>':'<span class="tag">neste aparelho</span>';
+    const tag=m.owner?(Sync.canSync()?'<span class="tag">☁ na nuvem</span>':'<span class="tag warn">☁ confirme o e-mail</span>'):'<span class="tag">neste aparelho</span>';
     const newer=r&&r.at>(m.at||0)?' <span class="tag warn">versão mais nova na nuvem</span>':'';
-    return`<div class="trow ${isCur?'cur':''}"><div class="tinfo"><b>${esc(m.name)}</b>${isCur?' <span class="tag on">aberto</span>':''}<br><span class="hint">${m.cats||0} categoria${m.cats===1?'':'s'} · ${m.teams||0} dupla${m.teams===1?'':'s'} · ${when(m.at)} ${tag}${newer}</span></div><div class="row"><button class="btn sm" data-act="tOpen" data-id="${m.id}">${isCur?'Continuar':'Abrir'}</button><button class="btn ghost sm" data-act="tDup" data-id="${m.id}">Duplicar</button>${sin&&!m.owner?`<button class="btn ghost sm" data-act="tCloud" data-id="${m.id}">Salvar na nuvem</button>`:''}<button class="btn ghost sm" data-act="tDel" data-id="${m.id}">Excluir</button></div></div>`;
+    return`<div class="trow ${isCur?'cur':''}"><div class="tinfo"><b>${esc(m.name)}</b>${isCur?' <span class="tag on">aberto</span>':''}<br><span class="hint">${m.cats||0} categoria${m.cats===1?'':'s'} · ${m.teams||0} dupla${m.teams===1?'':'s'} · ${when(m.at)} ${tag}${newer}</span></div><div class="row"><button class="btn sm" data-act="tOpen" data-id="${m.id}">${isCur?'Continuar':'Abrir'}</button><button class="btn ghost sm" data-act="tDup" data-id="${m.id}">Duplicar</button>${Sync.canSync()&&!m.owner?`<button class="btn ghost sm" data-act="tCloud" data-id="${m.id}">Salvar na nuvem</button>`:''}<button class="btn ghost sm" data-act="tDel" data-id="${m.id}">Excluir</button></div></div>`;
   }).join('');
   rows+=cloudOnly.map(x=>`<div class="trow"><div class="tinfo"><b>${esc(x.name)}</b> <span class="tag">☁ só na nuvem</span><br><span class="hint">${when(x.at)}</span></div><div class="row"><button class="btn sm" data-act="tPull" data-id="${x.id}">Baixar e abrir</button><button class="btn ghost sm" data-act="tDel" data-id="${x.id}" data-cloud="1">Excluir</button></div></div>`).join('');
   return`<section class="card"><h2>Conta</h2>${acc}</section><section class="card"><h2>Meus torneios <span class="count">${list.length+cloudOnly.length}</span></h2>${rows||'<div class="empty">Nenhum torneio ainda.</div>'}<button class="btn block" data-act="tNew">+ Novo torneio</button></section>`;
@@ -650,8 +656,17 @@ document.addEventListener('click',e=>{
       const em=$('#aem').value.trim(),pw=$('#apw').value;
       if(!em||!pw){toast('Informe e-mail e senha');break;}
       el.disabled=true;
-      (a==='authLogin'?Sync.login(em,pw):Sync.signUp(em,pw)).then(()=>{toast(a==='authLogin'?'Conectado':'Conta criada');afterAuth();},e=>{toast(e.message);el.disabled=false;});
+      (a==='authLogin'?Sync.login(em,pw):Sync.signUp(em,pw)).then(r=>{
+        toast(a==='authLogin'?(Sync.canSync()?'Conectado':'Conectado. Confirme seu e-mail para salvar na nuvem'):(r&&r.emailSent?'Conta criada. Enviamos um e-mail para confirmar seu endereço':'Conta criada, mas não conseguimos enviar o e-mail de confirmação. Toque em “Reenviar e-mail”'));
+        afterAuth();
+      },e=>{toast(e.message);el.disabled=false;});
       break;}
+    case'authGoogle':el.disabled=true;Sync.googleLogin().then(()=>{toast(Sync.canSync()?'Conectado com o Google':'Conectado. Confirme seu e-mail para salvar na nuvem');afterAuth();},e=>{toast(e.message);el.disabled=false;});break;
+    case'verCheck':Sync.refreshVerified().then(okv=>{
+      if(okv){toast('E-mail confirmado. Seus torneios agora podem ser salvos na nuvem.');afterAuth();}
+      else{toast('Ainda não confirmado. Abra o link do e-mail enviado para '+Sync.email()+' e volte aqui.');render();}
+    },e=>toast(e.message));break;
+    case'verResend':Sync.sendVerification().then(()=>toast('Enviamos o e-mail de novo. Olhe também a caixa de spam.'),e=>toast(e.message));break;
     case'authReset':{const em=$('#aem').value.trim();if(!em){toast('Digite seu e-mail no campo acima');break;}Sync.reset(em).then(()=>toast('Enviamos um e-mail para você redefinir a senha'),e=>toast(e.message));break;}
     case'authLogout':doLogout();break;
     /* torneios */
@@ -661,7 +676,7 @@ document.addEventListener('click',e=>{
     case'tDup':{
       const src=id===S.id?S:readT(id);if(!src)break;
       const s=migrate(JSON.parse(JSON.stringify(src)));
-      s.id=newId();s.owner=Sync.uid();s.pub=null;s.at=Date.now();s.cfg.name=src.cfg.name+' (cópia)';
+      s.id=newId();s.owner=Sync.canSync()?Sync.uid():'';s.pub=null;s.at=Date.now();s.cfg.name=src.cfg.name+' (cópia)';
       lsSet(TK(s.id),JSON.stringify(s));idx.list.push(metaOf(s));lsSet(IDXK,JSON.stringify(idx));
       if(cloudOn(s))pushNow(s);
       toast('Torneio duplicado');render();break;}
@@ -681,6 +696,7 @@ document.addEventListener('click',e=>{
       break;}
     case'tCloud':{
       if(!Sync.signedIn()){toast('Entre na sua conta primeiro');break;}
+      if(!Sync.canSync()){toast('Confirme seu e-mail para salvar na nuvem');break;}
       const s=id===S.id?S:readT(id);if(!s)break;
       s.owner=Sync.uid();lsSet(TK(s.id),JSON.stringify(s));
       const i=idx.list.findIndex(x=>x.id===s.id);if(i>=0)idx.list[i]=metaOf(s);lsSet(IDXK,JSON.stringify(idx));
@@ -697,6 +713,15 @@ document.addEventListener('click',e=>{
     /* link ao vivo (usa o próprio salvamento na nuvem) */
     case'liveOn':S.pub={on:true};ui.syncMsg='';commit();pushNow(S);break;
     case'liveOff':S.pub=S.pub||{};S.pub.on=false;ui.syncMsg='';commit();break;
+    case'liveShare':{const u=liveUrl();navigator.share({title:S.cfg.name,text:shareMessage(S.cfg.name,u),url:u}).catch(()=>{});break;}
+    case'poster':{
+      /* cartaz: só ele aparece na impressão (ver @media print em styles.css) */
+      const u=liveUrl();
+      $('#poster').innerHTML=`<div class="pbox"><h1>${esc(S.cfg.name)}</h1><p class="pt1">Acompanhe ao vivo: jogos, horários, grupos e mata-mata</p><div class="pqr">${qrSvg(u)}</div><p class="pt2">Aponte a câmera do celular para o QR code.<br>Não precisa de cadastro nem de senha.</p><p class="purl">${esc(u)}</p></div>`;
+      document.body.classList.add('printing');
+      window.addEventListener('afterprint',()=>{document.body.classList.remove('printing');$('#poster').innerHTML='';},{once:true});
+      setTimeout(()=>window.print(),60);
+      break;}
     case'liveNow':setSt('Publicando…');pushNow(S);break;
     case'liveCopy':{const u=liveUrl();try{navigator.clipboard.writeText(u).then(()=>toast('Link copiado'),()=>{const i=$('#lurl');i&&i.select();toast('Selecione e copie o link');});}catch(err){const i=$('#lurl');i&&i.select();toast('Selecione e copie o link');}break;}
     case'resetAll':confirmBox('Apagar todas as categorias, duplas e resultados DESTE torneio (os outros torneios não são afetados)?','Apagar tudo').then(ok=>{if(ok){const keep={id:S.id,owner:S.owner,pub:S.pub},nm=S.cfg.name;S=newState();S.id=keep.id;S.owner=keep.owner;S.pub=keep.pub;S.cfg.name=nm;ui.tab='duplas';commit();}});break;

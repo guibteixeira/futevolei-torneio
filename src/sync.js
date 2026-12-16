@@ -1,5 +1,6 @@
-/* Conta e nuvem (Firebase Auth + Realtime Database via REST, sem SDK e sem build).
-   - Cadastro, login e recuperação de senha por e-mail/senha. A senha nunca é guardada; só os tokens da sessão.
+/* Conta e nuvem (Firebase Auth + Realtime Database via REST, sem build).
+   - Cadastro, login (e-mail/senha ou Google), confirmação de e-mail e recuperação de senha. A senha nunca é guardada; só os tokens.
+   - Só contas com e-mail CONFIRMADO gravam na nuvem (as regras do banco exigem auth.token.email_verified).
    - Cada usuário grava seus torneios em /usuarios/<uid>/ (só ele lê e escreve).
    - O link público (somente leitura) é uma cópia em /torneios/<id> com o campo "owner"; só o dono altera.
    Os dados vão como TEXTO JSON (o Firebase não aceita "." e "/" em chaves, ex.: "G0.0.0"). */
@@ -26,13 +27,33 @@ const Sync=(()=>{
     if(!r.ok)throw new Error(errText(j,extra));
     return j;
   }
-  const setAuth=j=>store({email:j.email,uid:j.localId,idToken:j.idToken,refresh:j.refreshToken,exp:Date.now()+(Math.max(60,+j.expiresIn||3600)-60)*1000});
-  const login=async(email,password)=>setAuth(await idCall('signInWithPassword',{email,password,returnSecureToken:true}));
-  const signUp=async(email,password)=>setAuth(await idCall('signUp',{email,password,returnSecureToken:true}));
-  const reset=(email)=>idCall('sendOobCode',{requestType:'PASSWORD_RESET',email},{EMAIL_NOT_FOUND:'Não há conta com este e-mail'});
-  async function token(){
+  const setAuth=(j,verified)=>store({email:j.email,uid:j.localId,idToken:j.idToken,refresh:j.refreshToken,exp:Date.now()+(Math.max(60,+j.expiresIn||3600)-60)*1000,verified:!!verified});
+  /* o e-mail foi confirmado? (o login não informa isso; precisa consultar a conta) */
+  async function lookupVerified(){
+    const r=await idCall('lookup',{idToken:await token()});
+    const u=(r.users||[])[0];
+    store({...auth,verified:!!(u&&u.emailVerified)});
+    return auth.verified;
+  }
+  async function sendVerification(){
     if(!auth)throw new Error('Entre na sua conta');
-    if(Date.now()<auth.exp)return auth.idToken;
+    await idCall('sendOobCode',{requestType:'VERIFY_EMAIL',idToken:await token()});
+  }
+  /* depois de clicar no link do e-mail: renova o token (a permissão de gravar vem dentro dele) e consulta de novo */
+  async function refreshVerified(){
+    await token(true);
+    return lookupVerified();
+  }
+  const login=async(email,password)=>{setAuth(await idCall('signInWithPassword',{email,password,returnSecureToken:true}),false);await lookupVerified();};
+  /* devolve se o e-mail de confirmação foi enviado (a conta é criada de qualquer forma) */
+  async function signUp(email,password){
+    setAuth(await idCall('signUp',{email,password,returnSecureToken:true}),false);
+    try{await sendVerification();return{emailSent:true};}catch(e){return{emailSent:false,error:e.message};}
+  }
+  const reset=(email)=>idCall('sendOobCode',{requestType:'PASSWORD_RESET',email},{EMAIL_NOT_FOUND:'Não há conta com este e-mail'});
+  async function token(force){
+    if(!auth)throw new Error('Entre na sua conta');
+    if(!force&&Date.now()<auth.exp)return auth.idToken;
     const r=await fetch(tokenBase()+'/v1/token?key='+encodeURIComponent(FIREBASE.apiKey),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(auth.refresh)});
     const j=await r.json().catch(()=>({}));
     if(!r.ok){store(null);throw new Error('Sessão expirada: entre novamente');}
@@ -42,7 +63,11 @@ const Sync=(()=>{
   async function db(method,path,body){
     const t=await token();
     const r=await fetch(dbBase()+path+'.json?auth='+encodeURIComponent(t),{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
-    if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(r.status===401||r.status===403?'Sem permissão no banco de dados (confira as regras do Firebase)':(errText(j)||('HTTP '+r.status)));}
+    if(!r.ok){
+      const j=await r.json().catch(()=>({}));
+      const denied=r.status===401||r.status===403;
+      throw new Error(denied?(auth&&!auth.verified?'Confirme seu e-mail para salvar na nuvem':'Sem permissão no banco de dados (confira as regras do Firebase)'):(errText(j)||('HTTP '+r.status)));
+    }
     return r.json();
   }
   const me=()=>{if(!auth)throw new Error('Entre na sua conta');return auth.uid;};
@@ -71,23 +96,58 @@ const Sync=(()=>{
   const BAD_PW={INVALID_LOGIN_CREDENTIALS:'Senha atual incorreta',INVALID_PASSWORD:'Senha atual incorreta',EMAIL_NOT_FOUND:'Senha atual incorreta'};
   async function reauth(password){
     if(!auth)throw new Error('Entre na sua conta');
-    const j=await idCall('signInWithPassword',{email:auth.email,password,returnSecureToken:true},BAD_PW);
-    setAuth(j);
+    const was=auth.verified;
+    setAuth(await idCall('signInWithPassword',{email:auth.email,password,returnSecureToken:true},BAD_PW),was);
   }
   async function changePassword(current,next){
     await reauth(current);
-    setAuth(await idCall('update',{idToken:auth.idToken,password:next,returnSecureToken:true}));
+    const was=auth.verified;
+    setAuth(await idCall('update',{idToken:auth.idToken,password:next,returnSecureToken:true}),was);
   }
-  /* apaga TODOS os dados da conta na nuvem (torneios, índice e links públicos) e depois a própria conta */
+  /* apaga TODOS os dados da conta na nuvem (torneios, índice e links públicos) e depois a própria conta.
+     Conta sem e-mail confirmado nunca gravou nada na nuvem, então só a conta é removida. */
   async function deleteAccount(password){
     await reauth(password);
-    const uid=auth.uid,up={};
-    (await list()).forEach(t=>{up['torneios/'+t.id]=null;});
-    up['usuarios/'+uid]=null;
-    await db('PATCH','/',up);
+    if(auth.verified){
+      const uid=auth.uid,up={};
+      (await list()).forEach(t=>{up['torneios/'+t.id]=null;});
+      up['usuarios/'+uid]=null;
+      await db('PATCH','/',up);
+    }
     await idCall('delete',{idToken:auth.idToken});
     store(null);
   }
-  return{configured,signedIn:()=>!!auth,email:()=>auth?auth.email:'',uid:()=>auth?auth.uid:'',login,signUp,reset,changePassword,deleteAccount,logout:()=>store(null),save,remove,list,get};
+
+  /* ---- login com Google: usa o SDK oficial do Firebase só para abrir a janela do Google (carregado sob demanda) ---- */
+  const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
+  const loadScript=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Não foi possível carregar o login do Google (sem internet?)'));document.head.appendChild(s);});
+  const GERR={
+    'auth/popup-closed-by-user':'Você fechou a janela do Google antes de concluir',
+    'auth/cancelled-popup-request':'Você fechou a janela do Google antes de concluir',
+    'auth/popup-blocked':'O navegador bloqueou a janela do Google. Libere pop-ups para este site e tente de novo',
+    'auth/unauthorized-domain':'Este endereço não está autorizado no Firebase (Authentication > Configurações > Domínios autorizados)',
+    'auth/operation-not-allowed':'Ative o provedor Google no Firebase (Authentication > Método de login)',
+    'auth/network-request-failed':'Sem conexão com o Google',
+    'auth/operation-not-supported-in-this-environment':'Este navegador não permite o login com o Google; abra no Chrome ou no Safari'
+  };
+  async function googleLogin(){
+    if(!configured())throw new Error('Firebase não configurado (src/config.js)');
+    if(!FIREBASE.authDomain)throw new Error('Falta authDomain em src/config.js');
+    if(!(globalThis.firebase&&globalThis.firebase.auth)){await loadScript(SDK+'firebase-app-compat.js');await loadScript(SDK+'firebase-auth-compat.js');}
+    const fb=globalThis.firebase;
+    const app=fb.apps.length?fb.app():fb.initializeApp({apiKey:FIREBASE.apiKey,authDomain:FIREBASE.authDomain});
+    const a=fb.auth(app);
+    try{await a.setPersistence('none');}catch(e){}        // a sessão fica só no nosso armazenamento
+    let res;
+    try{res=await a.signInWithPopup(new fb.auth.GoogleAuthProvider());}
+    catch(e){throw new Error(GERR[e&&e.code]||('Não foi possível entrar com o Google'+(e&&e.code?' ('+e.code+')':'')));}
+    const u=res.user;
+    store({email:u.email,uid:u.uid,idToken:await u.getIdToken(),refresh:u.refreshToken,exp:Date.now()+3300*1000,verified:false});
+    try{await a.signOut();}catch(e){}
+    await lookupVerified();
+  }
+  return{configured,signedIn:()=>!!auth,email:()=>auth?auth.email:'',uid:()=>auth?auth.uid:'',
+    verified:()=>!!(auth&&auth.verified),canSync:()=>!!(auth&&auth.verified),
+    login,signUp,googleLogin,sendVerification,refreshVerified,reset,changePassword,deleteAccount,logout:()=>store(null),save,remove,list,get};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Sync;

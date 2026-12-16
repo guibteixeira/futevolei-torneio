@@ -1,9 +1,10 @@
 /* Firebase FALSO (só para testes): Auth por e-mail/senha + Realtime Database REST, com as mesmas regras de acesso
-   que o README manda publicar (cada usuário só mexe em /usuarios/<seu uid>; /torneios/<id> é leitura pública e
-   escrita só do dono). Serve para testar sync.js de ponta a ponta sem conta real. */
+   que o README manda publicar: cada usuário só mexe em /usuarios/<seu uid>; /torneios/<id> é leitura pública e
+   escrita só do dono; e TODA escrita exige e-mail confirmado (auth.token.email_verified). Como no Firebase de verdade,
+   a confirmação só aparece num token NOVO (depois de renovar). Serve para testar sync.js de ponta a ponta sem conta real. */
 const http=require('http');
 function start(){
-  const users={},tokens={};let nTok=0,nUid=0;let tree={};
+  const users={},tokens={},mails=[],stats={refresh:0};let nTok=0,nUid=0;let tree={};
   const get=(segs)=>{let n=tree;for(const s of segs){if(n==null||typeof n!=='object')return null;n=n[s];}return n===undefined?null:n;};
   const set=(segs,val)=>{
     if(!segs.length){tree=val&&typeof val==='object'?val:{};return;}
@@ -12,18 +13,23 @@ function start(){
     if(val===null)delete n[segs[segs.length-1]];else n[segs[segs.length-1]]=val;
     for(let i=chain.length-1;i>=0;i--){const[p,k]=chain[i];if(p[k]&&typeof p[k]==='object'&&!Object.keys(p[k]).length)delete p[k];}
   };
-  const issue=(u,short)=>{const t='tok'+(++nTok)+'-'+u.uid;tokens[t]=u.uid;return{idToken:t,refreshToken:'ref-'+u.uid,localId:u.uid,email:u.email,expiresIn:short?'1':'3600'};};
+  /* cada token guarda uid e a situação do e-mail NO MOMENTO em que foi emitido */
+  const mint=(u)=>{const t='tok'+(++nTok)+'-'+u.uid;tokens[t]={uid:u.uid,verified:!!u.verified};return t;};
+  const issue=(u,short)=>({idToken:mint(u),refreshToken:'ref-'+u.uid,localId:u.uid,email:u.email,expiresIn:short?'1':'3600'});
+  const userOf=(idToken)=>{const tk=tokens[idToken];return tk?Object.values(users).find(x=>x.uid===tk.uid):null;};
   const err=(res,code,msg)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:msg}}));};
   const ok=(res,obj)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(obj));};
-  const allowed=(uid,segs,val)=>{
-    if(segs[0]==='usuarios')return !!uid&&segs[1]===uid;
+  const allowed=(tk,segs,val)=>{
+    if(!tk||!tk.verified)return false;                       // regra: auth.token.email_verified === true em toda escrita
+    const uid=tk.uid;
+    if(segs[0]==='usuarios')return segs[1]===uid;
     if(segs[0]==='torneios'&&segs.length>=2){
       const cur=get(['torneios',segs[1]]);
       if(segs.length===2){
         if(val===null)return !cur||cur.owner===uid;
-        return !!uid&&val&&val.owner===uid&&(!cur||cur.owner===uid);
+        return !!val&&val.owner===uid&&(!cur||cur.owner===uid);
       }
-      return !!uid&&cur&&cur.owner===uid;
+      return !!cur&&cur.owner===uid;
     }
     return false;
   };
@@ -38,28 +44,34 @@ function start(){
         if(op==='signUp'){
           if(users[j.email])return err(res,400,'EMAIL_EXISTS');
           if(!j.password||j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');
-          users[j.email]={email:j.email,password:j.password,uid:'uid'+(++nUid)};return ok(res,issue(users[j.email],/^short/.test(j.email)));
+          users[j.email]={email:j.email,password:j.password,uid:'uid'+(++nUid),verified:false};return ok(res,issue(users[j.email],/^short/.test(j.email)));
         }
         if(op==='signInWithPassword'){const x=users[j.email];if(!x||x.password!==j.password)return err(res,400,'INVALID_LOGIN_CREDENTIALS');return ok(res,issue(x,/^short/.test(j.email)));}
-        if(op==='sendOobCode'){if(!users[j.email])return err(res,400,'EMAIL_NOT_FOUND');return ok(res,{email:j.email});}
+        if(op==='sendOobCode'){
+          if(j.requestType==='VERIFY_EMAIL'){const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');mails.push({type:'VERIFY_EMAIL',email:x.email});return ok(res,{email:x.email});}
+          if(!users[j.email])return err(res,400,'EMAIL_NOT_FOUND');mails.push({type:j.requestType,email:j.email});return ok(res,{email:j.email});
+        }
+        if(op==='lookup'){const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');return ok(res,{users:[{localId:x.uid,email:x.email,emailVerified:!!x.verified}]});}
         if(op==='update'){
-          const u=Object.values(users).find(x=>x.uid===tokens[j.idToken]);if(!u)return err(res,400,'INVALID_ID_TOKEN');
-          if(j.password){if(j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');u.password=j.password;}
-          return ok(res,issue(u));
+          const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');
+          if(j.password){if(j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');x.password=j.password;}
+          return ok(res,issue(x));
         }
         if(op==='delete'){
-          const k=Object.keys(users).find(e=>users[e].uid===tokens[j.idToken]);if(!k)return err(res,400,'INVALID_ID_TOKEN');
-          delete users[k];return ok(res,{});
+          const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');
+          delete users[x.email];return ok(res,{});
         }
         return err(res,400,'OPERATION_NOT_ALLOWED');
       }
       if(req.method==='POST'&&path==='/v1/token'){
         const p=new URLSearchParams(body),uid=(p.get('refresh_token')||'').replace('ref-','');
-        if(!Object.values(users).some(x=>x.uid===uid))return err(res,400,'INVALID_REFRESH_TOKEN');
-        const t='tok'+(++nTok)+'-'+uid;tokens[t]=uid;return ok(res,{id_token:t,refresh_token:'ref-'+uid,expires_in:'3600'});
+        const x=Object.values(users).find(y=>y.uid===uid);
+        if(!x)return err(res,400,'INVALID_REFRESH_TOKEN');
+        stats.refresh++;
+        return ok(res,{id_token:mint(x),refresh_token:'ref-'+uid,expires_in:'3600'});   // token novo já reflete a confirmação do e-mail
       }
       if(!path.endsWith('.json'))return err(res,404,'not found');
-      const uid=tokens[u.searchParams.get('auth')]||null;
+      const tk=tokens[u.searchParams.get('auth')]||null,uid=tk?tk.uid:null;
       const segs=path.slice(1,-5).split('/').filter(Boolean);
       const deny=()=>{res.writeHead(401,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Permission denied'}));};
       if(req.method==='GET'){
@@ -72,13 +84,22 @@ function start(){
       else if(req.method==='PUT')updates=[[segs,j]];
       else if(req.method==='DELETE')updates=[[segs,null]];
       else return err(res,405,'method');
-      if(!updates.every(([s,v])=>allowed(uid,s,v)))return deny();
+      if(!updates.every(([s,v])=>allowed(tk,s,v)))return deny();
       updates.forEach(([s,v])=>set(s,v));
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(j));
     });
   };
   const server=http.createServer(handler);
-  return new Promise(r=>server.listen(0,'127.0.0.1',()=>r({server,handler,url:'http://127.0.0.1:'+server.address().port,tree:()=>tree,users})));
+  return new Promise(r=>server.listen(0,'127.0.0.1',()=>r({
+    server,handler,url:'http://127.0.0.1:'+server.address().port,tree:()=>tree,users,mails,stats,
+    /* simula o clique no link do e-mail de confirmação */
+    verifyEmail:(email)=>{users[email].verified=true;},
+    /* simula uma conta Google (e-mail sempre confirmado) e devolve a sessão que o SDK entregaria */
+    googleUser:(email)=>{
+      const x=users[email]||(users[email]={email,password:null,uid:'uid'+(++nUid)});x.verified=true;
+      return{email,uid:x.uid,idToken:mint(x),refreshToken:'ref-'+x.uid};
+    }
+  })));
 }
 module.exports={start};
 if(require.main===module)start().then(f=>console.log('Firebase falso em',f.url));
