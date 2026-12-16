@@ -3,7 +3,77 @@
 const DEFAULT_CFG={name:'Torneio de Futevôlei',courts:2,start:'08:00',gap:0,rest:0};
 function newCat(id,name,o){return{id,name,teams:[],nextId:1,groupSize:4,qualify:2,qualMode:'group',target:8,third:true,ko:true,dur:15,notBefore:'',groups:null,results:{},bracket:null,groupCourts:{},koCourts:null,koRoundCourts:{},...(o||{})};}
 function newState(){return{v:2,cfg:{...DEFAULT_CFG},cats:[newCat('c1','Categoria 1')],nextCat:2,cur:'c1',overrides:{},pins:{},pub:null,id:'',owner:'',at:0};}
+/* ---- SEGURANÇA: todo estado que entra no sistema (aparelho, backup, nuvem, página pública) passa por sanitizeState.
+   Ele reconstrói o estado só com os campos conhecidos (lista permitida) e valores seguros: ids em [A-Za-z0-9_.-], números como
+   números dentro de limites, horários HH:MM, textos sem caracteres de controle e com tamanho máximo. Assim, um backup ou um torneio
+   publicado por outra pessoa não consegue injetar HTML/JS nem estourar o navegador, mesmo que algum ponto da tela esqueça de escapar. ---- */
+const SAFE_ID_RE=/[^A-Za-z0-9_.-]/g,MATCH_ID_RE=/^(G\d{1,3}\.\d{1,3}\.\d{1,3}|K\d{1,2}\.\d{1,4}|K3rd)$/,KEY_RE=/^[A-Za-z0-9_.-]{1,64}\/(G\d{1,3}\.\d{1,3}\.\d{1,3}|K\d{1,2}\.\d{1,4}|K3rd)$/;
+const sanId=(x,fb)=>{const v=String(x==null?'':x).replace(SAFE_ID_RE,'_').slice(0,64);return v||(fb==null?'':fb);};
+const CTRL_RE=new RegExp('['+String.fromCharCode(0)+'-'+String.fromCharCode(31)+String.fromCharCode(127)+String.fromCharCode(8232)+String.fromCharCode(8233)+']','g');
+const sanStr=(x,max)=>String(x==null?'':x).replace(CTRL_RE,' ').slice(0,max);
+const sanInt=(x,def,lo,hi)=>{const n=Math.trunc(Number(x));return Number.isFinite(n)?Math.min(hi,Math.max(lo,n)):def;};
+const sanTime=(x,def)=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(x))?String(x):def;
+const sanList=(a,lo,hi,max)=>(Array.isArray(a)?a:[]).slice(0,max).map(v=>sanInt(v,NaN,lo,hi)).filter(Number.isFinite);
+const isObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
+function sanitizeCat(c,used){
+  c=isObj(c)?c:{};
+  let id=sanId(c.id,'c'),k=1;while(used.has(id))id=sanId(c.id,'c')+'_'+(k++);used.add(id);
+  const teams=(Array.isArray(c.teams)?c.teams:[]).slice(0,1000).map(t=>{t=isObj(t)?t:{};const o={id:sanId(t.id,'t'),name:sanStr(t.name,120)};if(t.out)o.out=true;return o;});
+  const groups=Array.isArray(c.groups)?c.groups.slice(0,200).map(g=>{g=isObj(g)?g:{};return{name:sanStr(g.name,8),teams:(Array.isArray(g.teams)?g.teams:[]).slice(0,1000).map(x=>sanId(x,'t'))};}):null;
+  /* consistência: grupos só citam duplas que existem; sem dupla existente o grupo some */
+  const tid=new Set(teams.map(t=>t.id));
+  let grp=groups;
+  if(grp){grp.forEach(g=>{g.teams=g.teams.filter(x=>tid.has(x));});grp=grp.filter(g=>g.teams.length);if(!grp.length)grp=null;}
+  const results={};
+  if(isObj(c.results))Object.keys(c.results).slice(0,20000).forEach(k=>{
+    if(!MATCH_ID_RE.test(k))return;const r=c.results[k];if(!isObj(r))return;
+    const o={a:sanInt(r.a,0,0,999),b:sanInt(r.b,0,0,999)};
+    if(r.wo)o.wo=true;if(r.ta!=null)o.ta=sanId(r.ta,'t');if(r.tb!=null)o.tb=sanId(r.tb,'t');
+    results[k]=o;
+  });
+  let bracket=null;
+  if(isObj(c.bracket)){
+    const size=sanInt(c.bracket.size,0,2,256);
+    if(size&&(size&(size-1))===0){
+      const slots=Array.from({length:size},(_,i)=>{const v=(Array.isArray(c.bracket.slots)?c.bracket.slots:[])[i];return v==null?null:sanId(v,'t');});
+      /* a chave só vale se citar duplas que existem; a disputa de 3º lugar só existe em chave de 4 ou mais */
+      if(grp&&slots.every(x=>x==null||tid.has(x)))bracket={size,slots,n:Math.min(size,sanInt(c.bracket.n,2,2,256)),third:!!c.bracket.third&&size>=4};
+    }
+  }
+  const groupCourts={};
+  if(isObj(c.groupCourts))Object.keys(c.groupCourts).slice(0,200).forEach(k=>{if(/^\d{1,3}$/.test(k))groupCourts[k]=sanList(c.groupCourts[k],1,50,50);});
+  const koRoundCourts={};
+  if(isObj(c.koRoundCourts))Object.keys(c.koRoundCourts).slice(0,20).forEach(k=>{if(/^(T|\d{1,2})$/.test(k))koRoundCourts[k]=sanList(c.koRoundCourts[k],1,50,50);});
+  return newCat(id,sanStr(c.name,120)||'Categoria',{
+    teams,nextId:sanInt(c.nextId,teams.length+1,1,1000000),groupSize:sanInt(c.groupSize,4,2,64),qualify:sanInt(c.qualify,2,1,64),
+    qualMode:['group','best','overall'].includes(c.qualMode)?c.qualMode:'group',target:sanInt(c.target,8,2,512),
+    third:c.third!==false,ko:c.ko!==false,dur:sanInt(c.dur,15,1,600),notBefore:sanTime(c.notBefore,''),
+    groups:grp,results,bracket,groupCourts,koCourts:Array.isArray(c.koCourts)?sanList(c.koCourts,1,50,50):null,koRoundCourts
+  });
+}
+function sanitizeState(s){
+  s=isObj(s)?s:{};const cfg=isObj(s.cfg)?s.cfg:{},used=new Set();
+  let cats=(Array.isArray(s.cats)?s.cats:[]).slice(0,100).map(c=>sanitizeCat(c,used));
+  if(!cats.length)cats=[newCat('c1','Categoria 1')];
+  const cur=sanId(s.cur,'');
+  const overrides={},pins={};
+  if(isObj(s.overrides))Object.keys(s.overrides).slice(0,20000).forEach(k=>{if(KEY_RE.test(k)&&/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(s.overrides[k])))overrides[k]=String(s.overrides[k]);});
+  if(isObj(s.pins))Object.keys(s.pins).slice(0,20000).forEach(k=>{
+    const p=s.pins[k];if(!KEY_RE.test(k)||!isObj(p))return;
+    const o={};if(p.c!=null){const c=sanInt(p.c,0,1,50);if(c)o.c=c;}if(p.t!=null&&/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(p.t)))o.t=String(p.t);
+    if(o.c||o.t)pins[k]=o;
+  });
+  const pub=isObj(s.pub)?{on:!!s.pub.on,...(s.pub.id!=null?{id:sanId(s.pub.id,'')}:{})}:null;
+  return{v:2,id:sanId(s.id,''),owner:sanId(s.owner,''),at:Number.isFinite(+s.at)?+s.at:0,
+    cfg:{name:sanStr(cfg.name,120)||DEFAULT_CFG.name,courts:sanInt(cfg.courts,2,1,50),start:sanTime(cfg.start,'08:00'),gap:sanInt(cfg.gap,0,0,600),rest:sanInt(cfg.rest,0,0,600)},
+    cats,nextCat:sanInt(s.nextCat,cats.length+1,1,1000000),cur:cats.some(c=>c.id===cur)?cur:cats[0].id,overrides,pins,pub};
+}
+/* Primeiro valida, depois usa: estado v2 vai direto ao validador (nunca lê campos antes de validar); só o formato antigo (v1) passa pela conversão. */
 function migrate(s){
+  if(isObj(s)&&s.v===2&&Array.isArray(s.cats)&&s.cats.length)return sanitizeState(s);
+  return sanitizeState(migrateRaw(s));
+}
+function migrateRaw(s){
   const b=newState();
   if(s&&s.v===2&&Array.isArray(s.cats)&&s.cats.length)return{...b,...s,cfg:{...b.cfg,...(s.cfg||{})},cats:s.cats.map(c=>newCat(c.id,c.name,c))};
   if(s&&Array.isArray(s.teams)){
@@ -341,4 +411,4 @@ function derive(S){
   return{info,ko,sched:schedule(S)};
 }
 
-if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,bracketSlots,createBracket,provBracket,koAll,koMatches,courtList,koPhaseKey,koCourtsByKey,koCourtsFor,koPhases,autoCourts,schedule,cmp,derive,autoWO,conflicts,DEFAULT_CFG};}
+if(typeof module!=='undefined'&&module.exports){module.exports={newCat,newState,migrate,sanitizeState,toMin,fmt,gname,teamMap,groupLayout,shuffle,clearOverrides,drawGroups,groupMatches,standings,groupsDone,crossRank,qualPlan,qualView,qualified,bracketOrder,fixConflicts,bracketSlots,createBracket,provBracket,koAll,koMatches,courtList,koPhaseKey,koCourtsByKey,koCourtsFor,koPhases,autoCourts,schedule,cmp,derive,autoWO,conflicts,DEFAULT_CFG};}

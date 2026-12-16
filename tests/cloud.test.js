@@ -18,12 +18,12 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
 
   // ---- cadastro: a conta nasce SEM permissão de gravar e o e-mail de confirmação é enviado ----
   await assert.rejects(()=>Sync.signUp('a@x.com','123'),/Senha fraca/);
-  const su=await Sync.signUp('a@x.com','segredo1');
+  const su=await Sync.signUp('a@x.com','segredo1-longa');
   assert.strictEqual(su.emailSent,true);
   assert(fb.mails.some(m=>m.type==='VERIFY_EMAIL'&&m.email==='a@x.com'),'e-mail de confirmação enviado');
   assert(Sync.signedIn());assert.strictEqual(Sync.email(),'a@x.com');const uidA=Sync.uid();assert(uidA);
-  assert(!JSON.stringify(store).includes('segredo1'),'a senha não pode ser guardada');
-  await assert.rejects(()=>Sync.signUp('a@x.com','segredo1'),/Já existe uma conta/);
+  assert(!JSON.stringify(store).includes('segredo1-longa'),'a senha não pode ser guardada');
+  await assert.rejects(()=>Sync.signUp('a@x.com','segredo1-longa'),/Já existe uma conta/);
 
   // ---- confirmação de e-mail ----
   assert(!Sync.verified()&&!Sync.canSync(),'conta nova: e-mail ainda não confirmado');
@@ -38,12 +38,12 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
   assert(Sync.verified()&&Sync.canSync());
   Sync.logout();assert(!Sync.signedIn());
   await assert.rejects(()=>Sync.login('a@x.com','errada'),/E-mail ou senha incorretos/);
-  await Sync.login('a@x.com','segredo1');assert.strictEqual(Sync.uid(),uidA);
+  await Sync.login('a@x.com','segredo1-longa');assert.strictEqual(Sync.uid(),uidA);
   assert(Sync.canSync(),'o login já consulta se o e-mail está confirmado');
 
   // ---- recuperação de senha ----
   await Sync.reset('a@x.com');
-  await assert.rejects(()=>Sync.reset('ninguem@x.com'),/Não há conta com este e-mail/);
+  await Sync.reset('ninguem@x.com');   // não revela se o e-mail existe: resolve sem erro
 
   // ---- salvar torneio (chaves com "." e "/" vão dentro do texto JSON) ----
   const S=mk('torn1','Open A',111);S.owner=uidA;
@@ -68,7 +68,7 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
 
   // ---- isolamento entre usuários (B confirmou o e-mail: a recusa é por regra de dono, não por falta de confirmação) ----
   Sync.logout();
-  await Sync.signUp('b@x.com','segredo2');await confirm('b@x.com');
+  await Sync.signUp('b@x.com','segredo2-longa');await confirm('b@x.com');
   const uidB=Sync.uid(),tokB=tokenNow();
   assert.notStrictEqual(uidB,uidA);
   assert.deepStrictEqual(await Sync.list(),[],'B não vê os torneios de A');
@@ -84,34 +84,34 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
   assert.strictEqual(fb.tree().torneios.torn1.owner,uidA,'link de A intacto');
 
   // ---- remover apaga tudo do dono ----
-  Sync.logout();await Sync.login('a@x.com','segredo1');
+  Sync.logout();await Sync.login('a@x.com','segredo1-longa');
   await Sync.remove('torn1');
   assert(!fb.tree().usuarios[uidA].torneios.torn1&&!fb.tree().usuarios[uidA].indice.torn1&&!fb.tree().torneios.torn1);
   assert.deepStrictEqual((await Sync.list()).map(x=>x.id),['torn2']);
 
   // ---- alterar senha (exige a senha atual) e continua confirmado ----
-  Sync.logout();await Sync.login('a@x.com','segredo1');
-  await assert.rejects(()=>Sync.changePassword('errada','novasenha1'),/Senha atual incorreta/);
-  await assert.rejects(()=>Sync.changePassword('segredo1','123'),/Senha fraca/);
-  await Sync.changePassword('segredo1','novasenha1');
-  assert(Sync.signedIn()&&Sync.canSync(),'continua logado e confirmado com o novo token');assert(!JSON.stringify(store).includes('novasenha1'),'senha nova não é guardada');
+  Sync.logout();await Sync.login('a@x.com','segredo1-longa');
+  await assert.rejects(()=>Sync.changePassword('errada','novasenha1-longa'),/Senha atual incorreta/);
+  await assert.rejects(()=>Sync.changePassword('segredo1-longa','123'),/Senha fraca/);
+  await Sync.changePassword('segredo1-longa','novasenha1-longa');
+  assert(Sync.signedIn()&&Sync.canSync(),'continua logado e confirmado com o novo token');assert(!JSON.stringify(store).includes('novasenha1-longa'),'senha nova não é guardada');
   Sync.logout();
-  await assert.rejects(()=>Sync.login('a@x.com','segredo1'),/incorretos/,'a senha antiga deixa de valer');
-  await Sync.login('a@x.com','novasenha1');
+  await assert.rejects(()=>Sync.login('a@x.com','segredo1-longa'),/incorretos/,'a senha antiga deixa de valer');
+  await Sync.login('a@x.com','novasenha1-longa');
 
   // ---- excluir conta: apaga dados, links públicos e o usuário ----
   await Sync.save(mk('tornX','Para apagar',7),{pub:true});
   const uidAA=Sync.uid();assert(fb.tree().usuarios[uidAA]&&fb.tree().torneios.tornX);
   await assert.rejects(()=>Sync.deleteAccount('errada'),/Senha atual incorreta/);
   assert(fb.tree().usuarios[uidAA],'senha errada não apaga nada');
-  await Sync.deleteAccount('novasenha1');
+  await Sync.deleteAccount('novasenha1-longa');
   assert(!Sync.signedIn());assert(!fb.tree().usuarios||!fb.tree().usuarios[uidAA],'dados do usuário apagados');
   assert(!fb.tree().torneios||!fb.tree().torneios.tornX,'link público apagado');
   assert(!fb.users['a@x.com'],'usuário removido do Auth');
-  await assert.rejects(()=>Sync.login('a@x.com','novasenha1'),/incorretos/);
+  await assert.rejects(()=>Sync.login('a@x.com','novasenha1-longa'),/incorretos/);
   // conta que nunca confirmou o e-mail também pode ser excluída (não tem dados na nuvem)
-  Sync.logout();await Sync.signUp('naoconfirmou@x.com','segredo9');assert(!Sync.canSync());
-  await Sync.deleteAccount('segredo9');assert(!Sync.signedIn());assert(!fb.users['naoconfirmou@x.com']);
+  Sync.logout();await Sync.signUp('naoconfirmou@x.com','segredo9-longa');assert(!Sync.canSync());
+  await Sync.deleteAccount('segredo9-longa');assert(!Sync.signedIn());assert(!fb.users['naoconfirmou@x.com']);
 
   // ---- login com Google (o SDK é simulado; a janela do Google é do próprio Firebase) ----
   const g=fb.googleUser('g@gmail.com');let popups=0,erroPopup=null;
@@ -136,7 +136,7 @@ globalThis.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{s
 
   // ---- sessão expirada é renovada sozinha ----
   const r0=fb.stats.refresh;
-  await Sync.signUp('short1@x.com','segredo3');   // o servidor falso devolve validade de 1 s: o token já nasce vencido
+  await Sync.signUp('short1@x.com','segredo3-longa');   // o servidor falso devolve validade de 1 s: o token já nasce vencido
   assert(fb.stats.refresh>r0,'token vencido é renovado sozinho (o cadastro já precisa dele para enviar o e-mail)');
   const r1=fb.stats.refresh;await Sync.list();
   assert.strictEqual(fb.stats.refresh,r1,'token renovado ainda vale: não renova de novo');

@@ -62,3 +62,19 @@ const xlsx=compress=>zip({
   assert(I.csvTemplate().includes('Jogador 1'));
   console.log('IMPORT OK');
 })().catch(e=>{console.error(e);process.exit(1);});
+
+// ---- segurança: bomba zip e excesso de linhas ----
+(async()=>{
+  const zlib=require('zlib'),A2=require('../src/import.js');
+  const raw=zlib.deflateRawSync(Buffer.alloc(40*1024*1024,0x61));          // 40 MB descompactados, poucos KB no arquivo
+  const name=Buffer.from('xl/workbook.xml');
+  const lh=Buffer.alloc(30);lh.writeUInt32LE(0x04034b50,0);lh.writeUInt16LE(26,26);lh.writeUInt16LE(name.length,26);
+  const cd=Buffer.alloc(46);cd.writeUInt32LE(0x02014b50,0);cd.writeUInt16LE(8,10);cd.writeUInt32LE(raw.length,20);cd.writeUInt16LE(name.length,28);cd.writeUInt32LE(0,42);
+  const eo=Buffer.alloc(22);eo.writeUInt32LE(0x06054b50,0);eo.writeUInt16LE(1,10);
+  const body=Buffer.concat([lh,name,raw]);cd.writeUInt32LE(0,42);
+  eo.writeUInt32LE(body.length+cd.length+name.length>0?body.length:0,16);
+  const zip=Buffer.concat([body,cd,name,eo]);
+  await require('assert').rejects(()=>A2.parseXlsx(zip.buffer.slice(zip.byteOffset,zip.byteOffset+zip.length)),/grande demais/);
+  require('assert').throws(()=>A2.rowsToTeams(Array.from({length:6000},(_,i)=>['Cat','Nome'+i,'X'])),/linhas demais/);
+  console.log('IMPORT segurança ok (bomba zip e linhas)');
+})();

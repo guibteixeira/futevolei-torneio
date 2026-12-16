@@ -43,7 +43,7 @@ function start(){
         const op=path.split(':')[1],j=JSON.parse(body||'{}');
         if(op==='signUp'){
           if(users[j.email])return err(res,400,'EMAIL_EXISTS');
-          if(!j.password||j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');
+          if(!j.password||j.password.length<10)return err(res,400,'WEAK_PASSWORD : Password should be at least 10 characters');
           users[j.email]={email:j.email,password:j.password,uid:'uid'+(++nUid),verified:false};return ok(res,issue(users[j.email],/^short/.test(j.email)));
         }
         if(op==='signInWithPassword'){const x=users[j.email];if(!x||x.password!==j.password)return err(res,400,'INVALID_LOGIN_CREDENTIALS');return ok(res,issue(x,/^short/.test(j.email)));}
@@ -54,7 +54,7 @@ function start(){
         if(op==='lookup'){const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');return ok(res,{users:[{localId:x.uid,email:x.email,emailVerified:!!x.verified}]});}
         if(op==='update'){
           const x=userOf(j.idToken);if(!x)return err(res,400,'INVALID_ID_TOKEN');
-          if(j.password){if(j.password.length<6)return err(res,400,'WEAK_PASSWORD : Password should be at least 6 characters');x.password=j.password;}
+          if(j.password){if(j.password.length<10)return err(res,400,'WEAK_PASSWORD : Password should be at least 10 characters');x.password=j.password;}
           return ok(res,issue(x));
         }
         if(op==='delete'){

@@ -60,15 +60,31 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
 ```json
 {
   "rules": {
+    ".read": false,
+    ".write": false,
     "usuarios": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['torneios','indice']) || !newData.exists() || newData.hasChild('torneios') || newData.hasChild('indice')",
         "torneios": {
-          "$id": { ".validate": "newData.hasChildren(['at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000" }
+          "$id": {
+            ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['at','name','data']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length < 1000000",
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "indice": {
-          "$id": { ".validate": "newData.hasChildren(['at','name'])" }
+          "$id": {
+            ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['at','name']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120",
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
         }
       }
     },
@@ -76,7 +92,10 @@ Funciona com o **Firebase** (plano gratuito basta). Configuração única, feita
       "$id": {
         ".read": true,
         ".write": "auth != null && auth.token.email_verified === true && ((newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)) || (!newData.exists() && (!data.exists() || data.child('owner').val() === auth.uid)))",
-        ".validate": "newData.hasChildren(['owner','at','name','data']) && newData.child('data').isString() && newData.child('data').val().length < 1000000"
+        ".validate": "$id.matches(/^[a-z0-9]{6,40}$/) && newData.hasChildren(['owner','at','name','data']) && newData.child('at').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length < 1000000",
+        "$other": {
+          ".validate": false
+        }
       }
     }
   }
@@ -113,3 +132,12 @@ tests/            testes de lógica (Node) e fumaça de UI (Playwright, opcional
 - Placar por sets (hoje é um placar final por jogo).
 - Evitar choque quando o mesmo atleta joga em duas categorias.
 - Impressão/PDF da tabela de jogos e visão pública só de leitura.
+
+
+## Segurança
+
+- Todo estado que entra no sistema (aparelho, backup, nuvem, link público) passa por `sanitizeState` em `src/core.js` (lista de campos permitidos, ids `[A-Za-z0-9_.-]`, números limitados, horários `HH:MM`, textos sem caracteres de controle e com tamanho máximo). Testado em `tests/security.test.js`.
+- CSP nas duas páginas (`<meta http-equiv>`), SRI no SDK do Firebase, script anti-iframe (`src/guard.js`), sem `on*` inline.
+- Chave de API do Firebase restrita por site (Google Cloud → Credenciais) a `guibteixeira.github.io`, `*.firebaseapp.com`, `*.web.app` e `localhost:3000`. Troque pelos seus endereços.
+- Senha com no mínimo 10 caracteres (Authentication → Configurações → Política de senha). Ative verificação em duas etapas nas contas do GitHub e do Google.
+- Importação limitada: 8 MB, 5000 linhas, 30 MB descompactados.

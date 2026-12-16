@@ -111,5 +111,5 @@ document.addEventListener('click',e=>{
   render();
 });
 $('#q').addEventListener('input',e=>{v.q=e.target.value;if(v.S)render();});
-tick();setInterval(tick,DEMO?3000:8000);
+tick();setInterval(()=>{if(DEMO||!document.hidden)tick();},DEMO?3000:15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!DEMO)tick();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});

@@ -17,7 +17,7 @@ const Sync=(()=>{
     EMAIL_NOT_FOUND:'E-mail ou senha incorretos',INVALID_PASSWORD:'E-mail ou senha incorretos',INVALID_LOGIN_CREDENTIALS:'E-mail ou senha incorretos',
     INVALID_EMAIL:'E-mail inválido',USER_DISABLED:'Conta desativada',TOO_MANY_ATTEMPTS_TRY_LATER:'Muitas tentativas, tente mais tarde',
     OPERATION_NOT_ALLOWED:'Ative o login por e-mail/senha no Firebase',EMAIL_EXISTS:'Já existe uma conta com este e-mail',
-    WEAK_PASSWORD:'Senha fraca: use ao menos 6 caracteres',MISSING_PASSWORD:'Informe a senha',MISSING_EMAIL:'Informe o e-mail'
+    WEAK_PASSWORD:'Senha fraca: use ao menos 10 caracteres',PASSWORD_DOES_NOT_MEET_REQUIREMENTS:'A senha precisa ter ao menos 10 caracteres',MISSING_PASSWORD:'Informe a senha',MISSING_EMAIL:'Informe o e-mail'
   };
   const errText=(j,extra)=>{const m=String((j&&j.error&&(j.error.message||j.error))||'');const t=Object.assign({},MSG,extra||{});const k=Object.keys(t).find(x=>m.startsWith(x));return k?t[k]:(m||'Erro desconhecido');};
   async function idCall(path,body,extra){
@@ -50,7 +50,7 @@ const Sync=(()=>{
     setAuth(await idCall('signUp',{email,password,returnSecureToken:true}),false);
     try{await sendVerification();return{emailSent:true};}catch(e){return{emailSent:false,error:e.message};}
   }
-  const reset=(email)=>idCall('sendOobCode',{requestType:'PASSWORD_RESET',email},{EMAIL_NOT_FOUND:'Não há conta com este e-mail'});
+  const reset=(email)=>idCall('sendOobCode',{requestType:'PASSWORD_RESET',email},{EMAIL_NOT_FOUND:''}).catch(e=>{if(e&&e.message==='')return {};throw e;});
   async function token(force){
     if(!auth)throw new Error('Entre na sua conta');
     if(!force&&Date.now()<auth.exp)return auth.idToken;
@@ -120,7 +120,9 @@ const Sync=(()=>{
 
   /* ---- login com Google: usa o SDK oficial do Firebase só para abrir a janela do Google (carregado sob demanda) ---- */
   const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
-  const loadScript=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Não foi possível carregar o login do Google (sem internet?)'));document.head.appendChild(s);});
+  /* SRI: o navegador só executa o arquivo se o hash bater (versão fixada, conteúdo imutável no CDN do Google) */
+  const SRI={'firebase-app-compat.js':'sha384-ZaR6mWzmJtrRibZ1Vm7SoHFr8OXjyAuGAXalGDKqbxFT18oi/z+oZLIRFkpeNor1','firebase-auth-compat.js':'sha384-I1LYojsZ5RM1cOda44Z2h42Qa6YfsQ1XkXxREnhp4ueYBR/4d1pG1K+NZM537Vsj'};
+  const loadScript=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.integrity=SRI[src.split('/').pop()]||'';s.crossOrigin='anonymous';s.referrerPolicy='no-referrer';s.onload=res;s.onerror=()=>rej(new Error('Não foi possível carregar o login do Google (sem internet?)'));document.head.appendChild(s);});
   const GERR={
     'auth/popup-closed-by-user':'Você fechou a janela do Google antes de concluir',
     'auth/cancelled-popup-request':'Você fechou a janela do Google antes de concluir',

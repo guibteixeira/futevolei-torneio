@@ -242,7 +242,7 @@ function vLive(){
   else if(!(S.pub&&S.pub.on))b=`<p class="hint">Ao ativar, cada alteração é publicada e os atletas veem tudo em tempo real, sem poder editar.${S.pub?' O link continua o mesmo de antes.':''}</p><button class="btn" data-act="liveOn">Ativar link ao vivo</button>`;
   else{
     const u=liveUrl();
-    b=`<p class="hint">Envie este link aos atletas. Eles acompanham jogos, grupos e mata-mata sem criar conta e sem login, e não conseguem editar nada:</p><input id="lurl" readonly value="${esc(u)}" onfocus="this.select()"><div class="qrbox"><div class="qr">${qrSvg(u)}</div><div><p class="hint" style="margin-top:0"><b>QR code do link</b></p><p class="hint">Aponte a câmera do celular para abrir o acompanhamento. Imprima o cartaz e cole no ginásio.</p></div></div><p class="hint syncst">${esc(ui.syncMsg)}</p>${location.protocol==='file:'?'<p class="hint"><b>Atenção:</b> abra o sistema por um endereço http(s) (veja o README) para o link funcionar nos outros aparelhos.</p>':''}<div class="row"><button class="btn" data-act="liveCopy">Copiar link</button><a class="btn ghost" href="${esc(whatsappUrl(S.cfg.name,u))}" target="_blank" rel="noopener">Enviar no WhatsApp</a>${typeof navigator.share==='function'?'<button class="btn ghost" data-act="liveShare">Compartilhar</button>':''}</div><div class="row" style="margin-top:8px"><button class="btn ghost sm" data-act="poster">Imprimir cartaz com QR</button><button class="btn ghost sm" data-act="liveNow">Publicar agora</button><button class="btn ghost sm" data-act="liveOff">Pausar o link</button></div>`;
+    b=`<p class="hint">Envie este link aos atletas. Eles acompanham jogos, grupos e mata-mata sem criar conta e sem login, e não conseguem editar nada:</p><input id="lurl" readonly value="${esc(u)}" data-select="1"><div class="qrbox"><div class="qr">${qrSvg(u)}</div><div><p class="hint" style="margin-top:0"><b>QR code do link</b></p><p class="hint">Aponte a câmera do celular para abrir o acompanhamento. Imprima o cartaz e cole no ginásio.</p></div></div><p class="hint syncst">${esc(ui.syncMsg)}</p>${location.protocol==='file:'?'<p class="hint"><b>Atenção:</b> abra o sistema por um endereço http(s) (veja o README) para o link funcionar nos outros aparelhos.</p>':''}<div class="row"><button class="btn" data-act="liveCopy">Copiar link</button><a class="btn ghost" href="${esc(whatsappUrl(S.cfg.name,u))}" target="_blank" rel="noopener">Enviar no WhatsApp</a>${typeof navigator.share==='function'?'<button class="btn ghost" data-act="liveShare">Compartilhar</button>':''}</div><div class="row" style="margin-top:8px"><button class="btn ghost sm" data-act="poster">Imprimir cartaz com QR</button><button class="btn ghost sm" data-act="liveNow">Publicar agora</button><button class="btn ghost sm" data-act="liveOff">Pausar o link</button></div>`;
   }
   return`<section class="card"><h2>Link ao vivo para os atletas</h2>${b}</section>`;
 }
@@ -349,6 +349,7 @@ async function onFile(el){
   const f=el.files&&el.files[0];if(!f)return;
   try{
     if(/\.xls$/i.test(f.name))throw new Error('salve como .xlsx ou .csv (formato .xls antigo não é aceito)');
+    if(f.size>MAX_FILE)throw new Error('arquivo grande demais (máximo 8 MB)');
     const buf=await f.arrayBuffer();
     const rows=(/\.xlsx$/i.test(f.name)||isZip(buf))?await parseXlsx(buf):parseCSV(decodeText(buf));
     const plan=rowsToTeams(rows);
@@ -511,7 +512,7 @@ document.addEventListener('click',e=>{
     if(m==='pwok'){
       const p0=$('#pw0').value,p1=$('#pw1').value,p2=$('#pw2').value;
       if(!p0)return toast('Informe a senha atual');
-      if(p1.length<6)return toast('A nova senha precisa ter ao menos 6 caracteres');
+      if(p1.length<10)return toast('A nova senha precisa ter ao menos 10 caracteres');
       if(p1!==p2)return toast('A confirmação não confere com a nova senha');
       if(p1===p0)return toast('A nova senha deve ser diferente da atual');
       el.disabled=true;
@@ -564,8 +565,8 @@ document.addEventListener('click',e=>{
         render();
       },0);
       break;}
-    case'pwOpen':openModal(`<p><b>Alterar senha</b></p><label>Senha atual<input id="pw0" type="password" autocomplete="current-password"></label><label style="margin-top:8px">Nova senha (mín. 6 caracteres)<input id="pw1" type="password" autocomplete="new-password"></label><label style="margin-top:8px">Repita a nova senha<input id="pw2" type="password" autocomplete="new-password"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="pwok">Alterar senha</button></div>`);setTimeout(()=>{const f=$('#pw0');f&&f.focus();},0);break;
-    case'authReset2':Sync.reset(Sync.email()).then(()=>toast('Enviamos um e-mail para '+Sync.email()+' para redefinir a senha'),e=>toast(e.message));break;
+    case'pwOpen':openModal(`<p><b>Alterar senha</b></p><label>Senha atual<input id="pw0" type="password" autocomplete="current-password"></label><label style="margin-top:8px">Nova senha (mín. 10 caracteres)<input id="pw1" type="password" autocomplete="new-password"></label><label style="margin-top:8px">Repita a nova senha<input id="pw2" type="password" autocomplete="new-password"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn" data-m="pwok">Alterar senha</button></div>`);setTimeout(()=>{const f=$('#pw0');f&&f.focus();},0);break;
+    case'authReset2':Sync.reset(Sync.email()).then(()=>toast('Se existir uma conta com este e-mail, enviamos o link para redefinir a senha'),e=>toast(e.message));break;
     case'delAcc':openModal(`<p><b>Excluir minha conta</b></p><p class="hint" style="margin-top:0">Isso apaga sua conta e <b>todos os seus torneios na nuvem</b>, inclusive os links dos atletas. As cópias salvas <b>neste aparelho</b> continuam, só que sem conta. Não dá para desfazer.</p><label>Digite sua senha para confirmar<input id="dpw" type="password" autocomplete="current-password"></label><div class="acts" style="margin-top:14px"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn danger" data-m="delok">Excluir conta</button></div>`);setTimeout(()=>{const f=$('#dpw');f&&f.focus();},0);break;
     case'selCat':S.cur=id;ui.swap=false;ui.sel=null;commit();break;
     case'newCat':catModal(null);break;
@@ -667,7 +668,7 @@ document.addEventListener('click',e=>{
       else{toast('Ainda não confirmado. Abra o link do e-mail enviado para '+Sync.email()+' e volte aqui.');render();}
     },e=>toast(e.message));break;
     case'verResend':Sync.sendVerification().then(()=>toast('Enviamos o e-mail de novo. Olhe também a caixa de spam.'),e=>toast(e.message));break;
-    case'authReset':{const em=$('#aem').value.trim();if(!em){toast('Digite seu e-mail no campo acima');break;}Sync.reset(em).then(()=>toast('Enviamos um e-mail para você redefinir a senha'),e=>toast(e.message));break;}
+    case'authReset':{const em=$('#aem').value.trim();if(!em){toast('Digite seu e-mail no campo acima');break;}Sync.reset(em).then(()=>toast('Se existir uma conta com este e-mail, enviamos o link para redefinir a senha'),e=>toast(e.message));break;}
     case'authLogout':doLogout();break;
     /* torneios */
     case'home':ui.tab='torneios';ui.swap=false;ui.sel=null;render();window.scrollTo(0,0);refreshCloud();break;
@@ -752,7 +753,7 @@ document.addEventListener('change',e=>{
     commit();warnConflicts();
   }
   if(k==='bkfile'){
-    const f=el.files&&el.files[0];if(!f)return;
+    const f=el.files&&el.files[0];if(!f)return;if(f.size>20*1024*1024){toast('Arquivo grande demais para ser um backup');return;}
     f.text().then(t=>{
       const o=JSON.parse(t);
       return confirmBox('Substituir o conteúdo DESTE torneio pelo do arquivo “'+f.name+'”?','Restaurar').then(ok=>{if(ok){applyBackup(o);commit();toast('Backup restaurado');}});
@@ -760,7 +761,7 @@ document.addEventListener('change',e=>{
     el.value='';
   }
 });
-document.addEventListener('focusin',e=>{if(e.target.classList&&e.target.classList.contains('sc'))e.target.select();});
+document.addEventListener('focusin',e=>{const t=e.target;if(t.classList&&t.classList.contains('sc'))t.select();else if(t.dataset&&t.dataset.select&&t.select)t.select();});
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&ui.drawer)closeDrawer();
   if(e.key==='Enter'&&(e.target.id==='pw2'||e.target.id==='dpw')){const b=document.querySelector('[data-m="pwok"],[data-m="delok"]');b&&b.click();}

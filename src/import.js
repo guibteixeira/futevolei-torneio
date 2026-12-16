@@ -33,7 +33,7 @@ function unzipEntries(buf){
   const d=new Uint8Array(buf);let e=-1;
   for(let i=d.length-22;i>=Math.max(0,d.length-65557);i--){if(_u32(d,i)===0x06054b50){e=i;break;}}
   if(e<0)throw new Error('arquivo .xlsx inválido');
-  const n=_u16(d,e+10);let p=_u32(d,e+16);const files={};
+  const n=Math.min(_u16(d,e+10),2000);let p=_u32(d,e+16);const files={};
   for(let k=0;k<n&&_u32(d,p)===0x02014b50;k++){
     const method=_u16(d,p+10),csize=_u32(d,p+20),nl=_u16(d,p+28),xl=_u16(d,p+30),cl=_u16(d,p+32),lho=_u32(d,p+42);
     const name=new TextDecoder().decode(d.subarray(p+46,p+46+nl));
@@ -43,12 +43,17 @@ function unzipEntries(buf){
   }
   return files;
 }
+const MAX_INFLATE=30*1024*1024,MAX_ROWS=5000,MAX_FILE=8*1024*1024;
 async function entryText(f){
   let bytes=f.raw;
   if(f.method===8){
     const ds=new DecompressionStream('deflate-raw'),w=ds.writable.getWriter();
-    w.write(f.raw);w.close();
-    bytes=new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    w.write(f.raw).catch(()=>{});w.close().catch(()=>{});
+    /* limite contra "bomba zip": lê aos poucos e aborta se o conteúdo descompactado passar de MAX_INFLATE */
+    const rd=ds.readable.getReader(),parts=[];let tot=0;
+    for(;;){const {done,value}=await rd.read();if(done)break;tot+=value.length;
+      if(tot>MAX_INFLATE){try{await rd.cancel();}catch(e){}throw new Error('planilha grande demais');}parts.push(value);}
+    bytes=new Uint8Array(tot);let o=0;parts.forEach(x=>{bytes.set(x,o);o+=x.length;});
   }else if(f.method!==0)throw new Error('compactação não suportada');
   return new TextDecoder('utf-8').decode(bytes);
 }
@@ -88,14 +93,15 @@ async function parseXlsx(buf){
 
 /* ---------- linhas -> duplas ---------- */
 function normTeamName(s){
-  s=String(s).trim().replace(/\s+/g,' ');
+  s=String(s).trim().replace(/\s+/g,' ').slice(0,120);
   if(s.includes('/'))s=s.split('/').map(x=>x.trim()).filter(Boolean).join(' / ');
   return s;
 }
 /* Aceita, com ou sem cabeçalho: [Categoria] + (Dupla | Jogador 1 + Jogador 2).
    Sem cabeçalho: 1ª coluna = dupla ("João / Pedro") ou 1ª e 2ª colunas = os dois jogadores. */
 function rowsToTeams(rows){
-  rows=rows.map(r=>r.map(c=>String(c==null?'':c).trim())).filter(r=>r.some(c=>c));
+  if(rows.length>MAX_ROWS+1)throw new Error('planilha com linhas demais (máximo '+MAX_ROWS+')');
+  rows=rows.map(r=>r.slice(0,50).map(c=>String(c==null?'':c).trim().slice(0,200))).filter(r=>r.some(c=>c));
   const cats=[],byKey={};let total=0,dups=0;
   const add=(cat,name)=>{
     name=normTeamName(name);if(!name)return;
