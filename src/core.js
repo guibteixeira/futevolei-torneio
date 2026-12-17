@@ -328,7 +328,7 @@ function schedule(S){
       const left={};rem.forEach(m=>left[m.group]=(left[m.group]||0)+1);
       let best=null;
       for(const it of rem)for(const c of it.courts){
-        const s=startFor(it,c,false),key=[s,it.round,-left[it.group],it.i,c];
+        const s=startFor(it,c,false),key=[s,it.group,it.round,-left[it.group],it.i,c];
         if(!best||cmp(key,best.key)<0)best={it,c,s,key};
       }
       commit(best.it,best.c,best.s);plan.push({it:best.it,court:best.c});
