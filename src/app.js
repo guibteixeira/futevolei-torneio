@@ -67,9 +67,12 @@ let modalRes=null;
 function openModal(html){$('#modal').innerHTML=`<div class="ov"><div class="dlg">${html}</div></div>`;}
 function closeModal(){$('#modal').innerHTML='';}
 function confirmBox(msg,ok){return new Promise(res=>{modalRes=res;openModal(`<p>${esc(msg)}</p><div class="acts"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn danger" data-m="yes">${esc(ok||'Continuar')}</button></div>`);});}
+/* Confirmação reforçada para ações que apagam o andamento do torneio: o botão só habilita depois de digitar a palavra pedida. */
+function typedConfirm(msg,word,ok){return new Promise(res=>{modalRes=res;openModal(`<p>${esc(msg)}</p><label>Para confirmar, digite <b>${esc(word)}</b><input id="tconf" data-word="${esc(word)}" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><div class="acts"><button class="btn ghost" data-m="no">Cancelar</button><button class="btn danger" data-m="yes" id="tconfok" disabled>${esc(ok||'Continuar')}</button></div>`);setTimeout(()=>{const i=$('#tconf');if(i)i.focus();},30);});}
+const progressOf=C=>{const n=Object.keys(C.results||{}).length;return n?n+(n===1?' resultado já lançado':' resultados já lançados'):'';};
 function wipe(C){C.groups=null;C.results={};C.bracket=null;clearOverrides(S,C);}
 function guardWipe(C,fn){
-  if(C.groups){confirmBox('Isso desfaz o sorteio, a agenda e os resultados já lançados desta categoria. Continuar?','Desfazer e continuar').then(ok=>{if(ok){wipe(C);fn();commit();}});}
+  if(C.groups){const pr=progressOf(C),q=pr?typedConfirm('Isso desfaz o sorteio, a agenda e os resultados desta categoria ('+pr+'). Não dá para voltar.','DESFAZER','Desfazer e continuar'):confirmBox('Isso desfaz o sorteio e a agenda desta categoria. Continuar?','Desfazer e continuar');q.then(ok=>{if(ok){wipe(C);fn();commit();}});}
   else{fn();commit();}
 }
 
@@ -578,7 +581,9 @@ document.addEventListener('click',e=>{
     case'delTeam':guardWipe(C,()=>{C.teams=C.teams.filter(x=>x.id!==id);});break;
     case'draw':{
       const go=()=>{drawGroups(C);clearOverrides(S,C);autoCourtsIfNeeded(C);autoWO(C);ui.swap=false;ui.sel=null;commit();toast('Grupos sorteados e agenda gerada');};
-      if(C.groups&&(Object.keys(C.results).length||C.bracket))confirmBox('Sortear de novo apaga os resultados e o mata-mata desta categoria. Continuar?','Sortear de novo').then(ok=>{if(ok)go();});
+      if(C.groups){const pr=progressOf(C),extra=C.bracket?(pr?' e ':'')+'o mata-mata':'';
+        const q=(pr||C.bracket)?typedConfirm('Sortear de novo troca todas as duplas de grupo e apaga '+(pr||'')+extra+' desta categoria. Não dá para voltar.','SORTEAR','Sortear de novo'):confirmBox('Os grupos já foram sorteados. Sortear de novo troca as duplas de grupo. Continuar?','Sortear de novo');
+        q.then(ok=>{if(ok)go();});}
       else go();break;}
     case'qmode':{
       const v=el.dataset.v;
@@ -730,6 +735,7 @@ document.addEventListener('click',e=>{
 });
 /* ao sortear, se ainda não há quadras definidas para os grupos e há mais de uma quadra, divide automaticamente */
 function autoCourtsIfNeeded(C){if(!Object.keys(C.groupCourts).length&&(S.cfg.courts|0)>1&&C.groups&&C.groups.length>1)autoCourts(S,C);}
+document.addEventListener('input',e=>{const t=e.target;if(t&&t.id==='tconf'){const b=$('#tconfok');if(b)b.disabled=t.value.trim().toUpperCase()!==t.dataset.word;}});
 document.addEventListener('change',e=>{
   const el=e.target;
   if(el.classList.contains('sc'))return onScore(el);
@@ -766,6 +772,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&ui.drawer)closeDrawer();
   if(e.key==='Enter'&&(e.target.id==='pw2'||e.target.id==='dpw')){const b=document.querySelector('[data-m="pwok"],[data-m="delok"]');b&&b.click();}
   if(e.key==='Enter'&&(e.target.id==='p1'||e.target.id==='p2')){e.preventDefault();document.querySelector('[data-act="addTeam"]').click();}
+  if(e.key==='Enter'&&e.target.id==='tconf'){const b=$('#tconfok');if(b&&!b.disabled)b.click();}
   if(e.key==='Enter'&&(e.target.id==='en'||e.target.id==='cn')){const b=document.querySelector('[data-m="save"],[data-m="catsave"]');b&&b.click();}
 });
 goDefaultTab();
